@@ -2,7 +2,7 @@
 set -e
 
 cd "$(dirname "${BASH_SOURCE[0]}")/"
-source ./.env
+source ./env
 
 bin=/tmp/arondo.runner.bin
 log=/tmp/arondo.runner.log
@@ -12,4 +12,4 @@ chmod +x "${bin}"
 export ARONDO_RUNNER_BINARY="${bin}"
 export ARONDO_RUNNER_SERVER="wss://${ARONDO_HOST_SERVER}/runner"
 export ARONDO_RUNNER_TOKEN
-nohup /bin/zsh -ic 'export SHELL=/bin/zsh; exec "$ARONDO_RUNNER_BINARY" --server "$ARONDO_RUNNER_SERVER" --auto-update=true' >"${log}" 2>&1 &
+nohup tacet-wrapper run -- /bin/zsh -ic 'export SHELL=/bin/zsh; exec "$ARONDO_RUNNER_BINARY" --server "$ARONDO_RUNNER_SERVER" --auto-update=true' >"${log}" 2>&1 &

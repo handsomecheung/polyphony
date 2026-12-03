@@ -3,6 +3,4 @@ set -e
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-source ../.env
-
-python3.12 main.py
+tacet-wrapper run --env-file env -- python3.12 main.py

@@ -1,0 +1,4 @@
+#!/usr/bin/env zsh
+
+export ARONDO_HOST_SERVER="arondo.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}"
+export ARONDO_RUNNER_TOKEN="tacet://org/Default/DevOps/Koishi/CC/arondo-cbox/token"

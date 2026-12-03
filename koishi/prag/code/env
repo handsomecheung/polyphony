@@ -1,0 +1,6 @@
+REDIS_HOST=redis.database
+REDIS_PORT=6379
+REDIS_DB=0
+EMBEDDING_MODEL=bge-m3
+OLLAMA_API_BASE=http://ollama/v1
+NOTES_PATH=/mnt/coder-workspaces/private-workspace/repos/local/notebook/paperback/Archived/ChatLogs

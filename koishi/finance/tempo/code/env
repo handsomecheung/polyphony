@@ -1,0 +1,5 @@
+export DB_HOST="postgres.database"
+export DB_PORT="5432"
+export DB_NAME="finance"
+export DB_USERNAME="finance"
+export DB_PASSWORD="tacet://org/Default/DevOps/Koishi/database.postgres-local.accounts/finance"
