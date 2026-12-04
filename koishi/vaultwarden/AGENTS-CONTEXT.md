@@ -6,7 +6,7 @@ This document complements [README.md](file:///mnt/coder-workspaces/private-works
 
 ## Component Details
 
-### Main Deployment (`k8s.app.yaml`, `k8s.namespace.yaml`)
+### Main Deployment (`k8s.app.vaultwarden.yaml`, `k8s.namespace.yaml`)
 
 - **Namespace**: `default-vaultwarden`
 - **Deployment**:
@@ -45,9 +45,9 @@ URIs must specify the organization and full collection path: `tacet://org/<organ
 | `{{ tacet://org/Default/DevOps/Koishi/name/file }}`                     | `{{ tacet://org/Default/DevOps/Koishi/koishi.foldersync.sshkeys.system.files/ssh_host_ecdsa_key }}`                 | Attachment content                  |
 | `{{ tacet://org/Default/DevOps/Koishi/name/file?encoding=base64 }}`     | `{{ tacet://org/Default/DevOps/Koishi/koishi.foldersync.sshkeys.system.files/ssh_host_ecdsa_key?encoding=base64 }}` | Base64-encoded attachment           |
 
-### Portwarden Backup Tool (`portwarden/`)
+### Portwarden Backup Tool (`portwarden/`, `k8s.app.portwarden.yaml`)
 
-Runs nightly logical backups.
+Runs nightly logical backups. `k8s.app.portwarden.yaml` defines the CronJob and its DNS ConfigMap, mounting `portwarden/.env` from the host into `/.env` (the container reads `/.env`).
 
 - **Workflow (`entrypoint.sh`)**:
   1. Login and unlock `bw` CLI using API credentials.
@@ -77,6 +77,8 @@ Provides complete filesystem snapshot backup capability.
 ---
 
 ## Network Security Specifications
+
+Policies are defined in `k8s.networkpolicy.yaml`:
 
 - **Vaultwarden Pod Egress Restrictions**: Denies all outbound traffic.
 - **Backup Pod Egress Permissions**:
@@ -114,7 +116,9 @@ Build the backup container images:
 ```
 Executes sequence:
 1. Apply `k8s.namespace.yaml`.
-2. Apply `k8s.app.yaml` (Deploys vaultwarden & portwarden).
+2. Apply `k8s.networkpolicy.yaml`.
+3. Apply `k8s.app.portwarden.yaml` (Deploys the portwarden CronJob).
+4. Apply `k8s.app.vaultwarden.yaml` (Deploys vaultwarden).
 
 *All manifest deployment commands parse parameters via `my-k8s-deploy` to resolve placeholders.*
 
