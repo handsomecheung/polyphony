@@ -13,7 +13,7 @@ The Vaultwarden ecosystem is designed around three core architectural goals:
    Tacet reads secrets from Vaultwarden and resolves `{{ tacet://org/Default/DevOps/Koishi/item-name/password }}` placeholders at deployment time through `tacet-wrapper inject`. Custom fields and attachments use their field name or filename in place of `password`; append `?encoding=base64` when encoded output is required. This allows Kubernetes manifests, script configurations, and application templates to remain fully declarative while referencing secrets dynamically.
 
 3. **Secure-by-Default Isolation & Resilience (Network Policies & Backups)**:
-   - **Isolation**: Vaultwarden operates under strict, zero-egress network policies. Since the password manager does not need to connect to the external internet, all outbound connections are blocked to prevent data exfiltration.
+   - **Isolation**: Vaultwarden egress is limited to DNS and the public internet, while LAN and cluster ranges are blocked. Backup workloads (`portwarden`, `vaultwardendatabackup`) cannot reach the internet and may only contact the specific internal endpoints they require.
    - **Resilience**: Backups are performed using dual, automated strategies—combining logical item exports with full physical database backups. All backups are encrypted symmetrically at rest using GPG with keys derived dynamically, ensuring backups remain secure even if storage endpoints are compromised.
 
 For specific implementation files, configuration values, build commands, and recovery procedures, refer to [AGENTS-CONTEXT.md](file:///mnt/coder-workspaces/private-workspace/repos/local/polyphony/koishi/vaultwarden/AGENTS-CONTEXT.md).

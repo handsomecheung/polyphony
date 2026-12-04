@@ -80,8 +80,8 @@ Provides complete filesystem snapshot backup capability.
 
 Policies are defined in `k8s.networkpolicy.yaml`:
 
-- **Vaultwarden Pod Egress Restrictions**: Denies all outbound traffic.
-- **Backup Pod Egress Permissions**:
+- **Vaultwarden Pod Egress Permissions**: DNS via `kube-dns`, and public internet HTTP/HTTPS (TCP 80/443) only. LAN, cluster, CGNAT, and link-local ranges (`10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`) are blocked.
+- **Backup Pod Egress Permissions**: No public internet access; only the endpoints listed below are reachable.
   - Port 53/UDP to CoreDNS.
   - Port 80/443 to Traefik (internal proxy routing).
   - Cluster IP of `fs-downserver` in `default` namespace.
