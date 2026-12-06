@@ -1,7 +1,7 @@
 with import <nixpkgs> { };
 
 [
-  nodejs_22
+  nodejs_24
   jdk21
 
   go
