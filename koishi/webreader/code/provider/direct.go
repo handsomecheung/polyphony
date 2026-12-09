@@ -112,7 +112,7 @@ func (d *DirectProvider) Fetch(ctx context.Context, opts FetchOptions) (*FetchRe
 		return nil, fmt.Errorf("create direct request: %w", err)
 	}
 	req.Header.Set("User-Agent", DefaultUserAgent)
-	req.Header.Set("Accept", "text/html, application/xhtml+xml, text/plain;q=0.9")
+	req.Header.Set("Accept", "text/html, application/xhtml+xml, text/plain;q=0.9, image/*;q=0.8")
 	if opts.Language != "" {
 		req.Header.Set("Accept-Language", opts.Language)
 	}
@@ -142,8 +142,18 @@ func (d *DirectProvider) Fetch(ctx context.Context, opts FetchOptions) (*FetchRe
 	if err != nil {
 		return nil, fmt.Errorf("invalid target content type: %w", err)
 	}
+	if !strings.HasPrefix(mediaType, "image/") {
+		// Some CDNs serve images as application/octet-stream; sniff the bytes
+		// before rejecting the response.
+		if sniffed := http.DetectContentType(body); strings.HasPrefix(sniffed, "image/") {
+			mediaType = sniffed
+		}
+	}
+	if strings.HasPrefix(mediaType, "image/") {
+		return d.fetchImageURL(ctx, body, contentType, mediaType, resp.Request.URL, resp.StatusCode, opts, start)
+	}
 	if mediaType != "text/html" && mediaType != "application/xhtml+xml" && mediaType != "text/plain" {
-		return nil, fmt.Errorf("unsupported direct content type %q: expected HTML or plain text", mediaType)
+		return nil, fmt.Errorf("unsupported direct content type %q: expected HTML, plain text, or an image", mediaType)
 	}
 	result := &FetchResult{URL: resp.Request.URL.String(), Provider: d.Name(), StatusCode: resp.StatusCode, Metadata: map[string]interface{}{"content_type": contentType}}
 	if mediaType == "text/plain" {
@@ -199,6 +209,56 @@ func (d *DirectProvider) Fetch(ctx context.Context, opts FetchOptions) (*FetchRe
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	result.Metadata["duration_ms"] = time.Since(start).Milliseconds()
+	return result, nil
+}
+
+// fetchImageURL returns a Markdown image link and, when OCR is enabled, the
+// text recognized in the image. It reuses the already-downloaded bytes instead
+// of fetching the image a second time.
+func (d *DirectProvider) fetchImageURL(ctx context.Context, data []byte, contentType, mediaType string, finalURL *url.URL, statusCode int, opts FetchOptions, start time.Time) (*FetchResult, error) {
+	filename := path.Base(finalURL.Path)
+	if filename == "." || filename == "/" || filename == "" {
+		filename = "image"
+	}
+
+	parts := make([]string, 0, 2)
+	if !opts.RemoveMedia {
+		alt := strings.ReplaceAll(filename, "]", "\\]")
+		parts = append(parts, fmt.Sprintf("![%s](%s)", alt, finalURL.String()))
+	}
+
+	metadata := map[string]interface{}{"content_type": contentType}
+	if opts.OCR {
+		stats := &ocrStats{images: 1}
+		ocrStart := time.Now()
+		text, err := d.recognizeImageData(ctx, data, mediaType, filename, d.ocrLimits.Languages, false)
+		switch {
+		case errors.Is(err, errOCRSkip):
+			stats.skipped++
+		case err != nil:
+			stats.failed++
+			log.Printf("[OCR] image=%s error=%v", finalURL.String(), err)
+		case strings.TrimSpace(text) == "":
+			stats.empty++
+		default:
+			stats.succeeded++
+			parts = append(parts, "**OCR**\n"+normalizeOCRText(text))
+		}
+		metadata["ocr"] = stats.metadata(time.Since(ocrStart).Milliseconds())
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result := &FetchResult{
+		URL:        finalURL.String(),
+		Title:      filename,
+		Content:    strings.Join(parts, "\n\n"),
+		Provider:   d.Name(),
+		StatusCode: statusCode,
+		Metadata:   metadata,
 	}
 	result.Metadata["duration_ms"] = time.Since(start).Milliseconds()
 	return result, nil
@@ -399,25 +459,30 @@ func (d *DirectProvider) recognizeImage(ctx context.Context, target ocrTarget, d
 			return "", fmt.Errorf("unsupported image content type %q", mediaType)
 		}
 	}
+	filename := path.Base(parseURLPath(target.url))
+	if filename == "." || filename == "/" || filename == "" {
+		filename = "image"
+	}
+	return d.recognizeImageData(ctx, data, mediaType, filename, d.ocrLimits.Languages, true)
+}
+
+func (d *DirectProvider) recognizeImageData(ctx context.Context, data []byte, mediaType, filename, lang string, enforceMinDimension bool) (string, error) {
 	switch mediaType {
 	case "image/svg+xml", "image/gif":
 		return "", errOCRSkip
 	}
-
+	if int64(len(data)) > d.ocrLimits.MaxImageBytes {
+		return "", fmt.Errorf("image exceeds %d bytes", d.ocrLimits.MaxImageBytes)
+	}
 	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
-		if maxInt(cfg.Width, cfg.Height) < d.ocrLimits.MinImageDimension {
+		if enforceMinDimension && maxInt(cfg.Width, cfg.Height) < d.ocrLimits.MinImageDimension {
 			return "", errOCRSkip
 		}
 		if cfg.Width*cfg.Height > maxOCRImagePixels {
 			return "", errOCRSkip
 		}
 	}
-
-	filename := path.Base(parseURLPath(target.url))
-	if filename == "." || filename == "/" || filename == "" {
-		filename = "image"
-	}
-	return d.ocrClient.RecognizeImage(ctx, data, filename, d.ocrLimits.Languages)
+	return d.ocrClient.RecognizeImage(ctx, data, filename, lang)
 }
 
 func collectOCRTargets(doc *goquery.Document, baseURL *url.URL, limits OCRLimits) []ocrTarget {

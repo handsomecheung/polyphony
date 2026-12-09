@@ -264,6 +264,133 @@ func TestDirectOCRRefererUsesDocumentURLWithBase(t *testing.T) {
 	}
 }
 
+func TestDirectImageURLOCR(t *testing.T) {
+	poster := makePNG(t, 300, 400)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(poster)
+	}))
+	defer server.Close()
+
+	fake := newFakeOCR(t, "ポスター本文")
+	p := NewDirectProviderWithOCR(ocr.NewClient(fake.server.URL), OCRLimits{
+		MaxImages:         1,
+		MinImageDimension: 200,
+		Languages:         "jpn+eng",
+	})
+	result, err := p.Fetch(context.Background(), FetchOptions{URL: server.URL + "/poster.png", OCR: true})
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	wantImage := fmt.Sprintf("![poster.png](%s/poster.png)", server.URL)
+	if result.Title != "poster.png" {
+		t.Fatalf("Title = %q, want poster.png", result.Title)
+	}
+	if !strings.Contains(result.Content, wantImage) || !strings.Contains(result.Content, "**OCR**") || !strings.Contains(result.Content, "ポスター本文") {
+		t.Fatalf("unexpected content:\n%s", result.Content)
+	}
+	stats, ok := result.Metadata["ocr"].(map[string]interface{})
+	if !ok || stats["images"] != 1 || stats["texts"] != 1 {
+		t.Fatalf("unexpected OCR metadata: %+v", result.Metadata["ocr"])
+	}
+	if fake.calls() != 1 {
+		t.Fatalf("expected one OCR request, got %d", fake.calls())
+	}
+}
+
+func TestDirectImageURLWithoutOCR(t *testing.T) {
+	poster := makePNG(t, 300, 400)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(poster)
+	}))
+	defer server.Close()
+
+	fake := newFakeOCR(t, "not used")
+	p := NewDirectProviderWithOCR(ocr.NewClient(fake.server.URL), OCRLimits{MaxImages: 1, Languages: "jpn+eng"})
+	result, err := p.Fetch(context.Background(), FetchOptions{URL: server.URL + "/poster.png"})
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	want := fmt.Sprintf("![poster.png](%s/poster.png)", server.URL)
+	if result.Content != want {
+		t.Fatalf("Content = %q, want %q", result.Content, want)
+	}
+	if _, ok := result.Metadata["ocr"]; ok {
+		t.Fatalf("unexpected OCR metadata without ocr=on: %+v", result.Metadata["ocr"])
+	}
+	if fake.calls() != 0 {
+		t.Fatalf("expected no OCR request, got %d", fake.calls())
+	}
+}
+
+func TestDirectImageURLRemoveMediaKeepsOCRText(t *testing.T) {
+	poster := makePNG(t, 300, 400)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(poster)
+	}))
+	defer server.Close()
+
+	fake := newFakeOCR(t, "ポスター本文")
+	p := NewDirectProviderWithOCR(ocr.NewClient(fake.server.URL), OCRLimits{MaxImages: 1, Languages: "jpn+eng"})
+	result, err := p.Fetch(context.Background(), FetchOptions{URL: server.URL + "/poster.png", OCR: true, RemoveMedia: true})
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if strings.Contains(result.Content, "![") {
+		t.Fatalf("image link was not removed:\n%s", result.Content)
+	}
+	if !strings.Contains(result.Content, "**OCR**") || !strings.Contains(result.Content, "ポスター本文") {
+		t.Fatalf("OCR text missing:\n%s", result.Content)
+	}
+}
+
+func TestDirectImageURLSkipsGIF(t *testing.T) {
+	poster := makePNG(t, 300, 400)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/gif")
+		_, _ = w.Write(poster)
+	}))
+	defer server.Close()
+
+	fake := newFakeOCR(t, "not used")
+	p := NewDirectProviderWithOCR(ocr.NewClient(fake.server.URL), OCRLimits{MaxImages: 1, Languages: "jpn+eng"})
+	result, err := p.Fetch(context.Background(), FetchOptions{URL: server.URL + "/poster.gif", OCR: true})
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	stats, ok := result.Metadata["ocr"].(map[string]interface{})
+	if !ok || stats["skipped"] != 1 {
+		t.Fatalf("unexpected OCR metadata: %+v", result.Metadata["ocr"])
+	}
+	if fake.calls() != 0 {
+		t.Fatalf("expected no OCR request, got %d", fake.calls())
+	}
+}
+
+func TestDirectImageURLSniffsOctetStream(t *testing.T) {
+	poster := makePNG(t, 300, 400)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(poster)
+	}))
+	defer server.Close()
+
+	fake := newFakeOCR(t, "ポスター本文")
+	p := NewDirectProviderWithOCR(ocr.NewClient(fake.server.URL), OCRLimits{MaxImages: 1, Languages: "jpn+eng"})
+	result, err := p.Fetch(context.Background(), FetchOptions{URL: server.URL + "/poster.png", OCR: true})
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if !strings.Contains(result.Content, "ポスター本文") {
+		t.Fatalf("OCR text missing:\n%s", result.Content)
+	}
+	if fake.calls() != 1 {
+		t.Fatalf("expected one OCR request, got %d", fake.calls())
+	}
+}
+
 func TestDirectOCRDoesNotForwardSensitiveHeaders(t *testing.T) {
 	var mu sync.Mutex
 	var gotAuthorization, gotCookie, gotSecret string
