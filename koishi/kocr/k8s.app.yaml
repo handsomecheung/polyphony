@@ -1,19 +1,4 @@
 ---
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: sablierkocr
-  namespace: default
-spec:
-  plugin:
-    sablier:
-      sablierUrl: "http://sablier.sablier"
-      group: "kocr"
-      sessionDuration: "30m"
-      blocking:
-        timeout: 5m
-
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,10 +6,8 @@ metadata:
   namespace: default
   labels:
     app.kubernetes.io/name: kocr
-    sablier.enable: "true"
-    sablier.group: "kocr"
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: kocr
@@ -41,6 +24,13 @@ spec:
             - name: default
               containerPort: 8000
               protocol: TCP
+          env:
+            - name: OMP_THREAD_LIMIT
+              value: "1"
+            - name: OCR_CONCURRENCY
+              value: "2"
+            - name: OCR_TIMEOUT_SECONDS
+              value: "100"
           startupProbe:
             httpGet:
               path: /ping
@@ -53,15 +43,20 @@ spec:
               path: /ping
               port: default
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /ping
               port: default
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
               cpu: 2000m
-              memory: 1Gi
+              memory: 2Gi
 
 ---
 apiVersion: v1
@@ -100,7 +95,7 @@ metadata:
   namespace: default
   annotations:
     cert-manager.io/cluster-issuer: cluster-letsencrypt-dns-cloudflare
-    traefik.ingress.kubernetes.io/router.middlewares: default-lanonly@kubernetescrd,default-kocrsizelimit@kubernetescrd,default-sablierkocr@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: default-lanonly@kubernetescrd,default-kocrsizelimit@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:
