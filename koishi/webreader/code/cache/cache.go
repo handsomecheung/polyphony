@@ -81,7 +81,7 @@ func (s *RedisStore) Set(ctx context.Context, key string, entry *Entry) error {
 
 // Key derives a bounded Redis key from every request component that can change
 // the provider result. The raw URL is hashed to avoid Redis key size limits.
-func Key(cacheKeyPrefix, rawURL, language, mode string, removeMedia bool, actions []map[string]interface{}) string {
+func Key(cacheKeyPrefix, rawURL, language, mode string, removeMedia bool, ocrEnabled bool, actions []map[string]interface{}) string {
 	var actionsStr string
 	if len(actions) > 0 {
 		if actionsBytes, err := json.Marshal(actions); err == nil {
@@ -92,7 +92,11 @@ func Key(cacheKeyPrefix, rawURL, language, mode string, removeMedia bool, action
 	if removeMedia {
 		mediaMode = "remove_media"
 	}
-	sum := sha256.Sum256([]byte(rawURL + "\x00" + language + "\x00" + mode + "\x00" + mediaMode + "\x00" + actionsStr))
+	components := rawURL + "\x00" + language + "\x00" + mode + "\x00" + mediaMode + "\x00" + actionsStr
+	if ocrEnabled {
+		components += "\x00ocr"
+	}
+	sum := sha256.Sum256([]byte(components))
 	if cacheKeyPrefix == "" {
 		cacheKeyPrefix = defaultKeyPrefix
 	}

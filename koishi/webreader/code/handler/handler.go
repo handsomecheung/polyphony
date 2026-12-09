@@ -59,6 +59,7 @@ type MarkdownRequestBody struct {
 	Mode           FetchMode                `json:"mode,omitempty"`
 	Language       string                   `json:"language,omitempty"`
 	RemoveMedia    string                   `json:"remove_media,omitempty"`
+	OCR            string                   `json:"ocr,omitempty"`
 	TimeoutSeconds int                      `json:"timeout_seconds,omitempty"`
 	Cache          string                   `json:"cache,omitempty"`
 	CustomHeaders  map[string]string        `json:"custom_headers,omitempty"`
@@ -146,11 +147,17 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 		h.writeJSONError(w, http.StatusBadRequest, "Invalid 'remove_media' value", err.Error())
 		return
 	}
+	ocrEnabled, err := parseOCRMode(body.OCR)
+	if err != nil {
+		h.writeJSONError(w, http.StatusBadRequest, "Invalid 'ocr' value", err.Error())
+		return
+	}
 
 	opts := provider.FetchOptions{
 		URL:           body.URL,
 		Language:      language,
 		RemoveMedia:   removeMedia,
+		OCR:           ocrEnabled,
 		CustomHeaders: body.CustomHeaders,
 		Actions:       body.Actions,
 	}
@@ -168,6 +175,16 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 		h.writeJSONError(w, http.StatusBadRequest, "Browser actions are not supported in static.direct mode", "")
 		return
 	}
+	if ocrEnabled {
+		if mode != FetchModeStaticDirect {
+			h.writeJSONError(w, http.StatusBadRequest, "'ocr' is only supported in static.direct mode", "")
+			return
+		}
+		if h.cfg.KOCRURL == "" {
+			h.writeJSONError(w, http.StatusBadRequest, "'ocr' is not available on this server", "KOCR_URL is not configured")
+			return
+		}
+	}
 	if err := validateURL(opts.URL); err != nil {
 		h.writeJSONError(w, http.StatusBadRequest, "Invalid 'url' value", err.Error())
 		return
@@ -179,7 +196,7 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cacheAllowed := len(body.CustomHeaders) == 0
-	cacheKey := cache.Key(h.cfg.CacheKeyPrefix, opts.URL, language, string(mode), opts.RemoveMedia, opts.Actions)
+	cacheKey := cache.Key(h.cfg.CacheKeyPrefix, opts.URL, language, string(mode), opts.RemoveMedia, opts.OCR, opts.Actions)
 	record := h.history.add(opts.URL, body)
 	if cacheAllowed && cacheMode != cacheBypass && cacheMode != cacheOverwrite {
 		entry, err := h.cache.Get(r.Context(), cacheKey)
@@ -197,7 +214,12 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, err := h.executeFetch(r, mode, providerName, body.TimeoutSeconds, opts, record)
+	timeoutSeconds := body.TimeoutSeconds
+	if ocrEnabled && timeoutSeconds < h.cfg.OCRMinTimeoutSecs {
+		// Image OCR is CPU heavy; avoid failing on the default page timeout.
+		timeoutSeconds = h.cfg.OCRMinTimeoutSecs
+	}
+	result, err := h.executeFetch(r, mode, providerName, timeoutSeconds, opts, record)
 	if err != nil {
 		log.Printf("[ERROR] fetch failed for %s: %v", body.URL, err)
 		h.history.fail(record, err)
@@ -356,6 +378,17 @@ func parseCacheMode(value string) (cacheMode, error) {
 }
 
 func parseRemoveMediaMode(value string) (bool, error) {
+	switch value {
+	case "", "off":
+		return false, nil
+	case "on":
+		return true, nil
+	default:
+		return false, fmt.Errorf("must be \"on\" or \"off\"")
+	}
+}
+
+func parseOCRMode(value string) (bool, error) {
 	switch value {
 	case "", "off":
 		return false, nil

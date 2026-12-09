@@ -10,20 +10,26 @@ import (
 
 // Config holds runtime configuration for the webreader service.
 type Config struct {
-	Port                         string
-	DefaultLanguage              string
-	JinaAPIKey                   string
-	FirecrawlAPIKey              string
-	RedisURL                     string
-	RedisCacheTTLSecs            int
-	CacheKeyPrefix               string
-	DefaultTimeoutSecs           int
-	MaxTimeoutSecs               int
+	Port                             string
+	DefaultLanguage                  string
+	JinaAPIKey                       string
+	FirecrawlAPIKey                  string
+	RedisURL                         string
+	RedisCacheTTLSecs                int
+	CacheKeyPrefix                   string
+	DefaultTimeoutSecs               int
+	MaxTimeoutSecs                   int
 	MaxConcurrentRequests            int
 	MaxStaticDirectRequestsPerMinute int
 	MaxStaticRequestsPerMinute       int
 	MaxRenderedRequestsPerMinute     int
 	DashboardHistoryLimit            int
+	KOCRURL                          string
+	OCRMaxImages                     int
+	OCRMinImageDimension             int
+	OCRMaxImageBytes                 int
+	OCRLanguages                     string
+	OCRMinTimeoutSecs                int
 }
 
 // LoadConfig loads configuration from environment variables with sensible defaults.
@@ -60,6 +66,12 @@ func LoadConfig() (*Config, error) {
 	maxStaticRPM := getEnvAsInt("MAX_STATIC_REQUESTS_PER_MINUTE", 60)
 	maxRenderedRPM := getEnvAsInt("MAX_RENDERED_REQUESTS_PER_MINUTE", 60)
 	dashboardHistoryLimit := getEnvAsInt("DASHBOARD_HISTORY_LIMIT", 20)
+	kocrURL := strings.TrimSpace(getEnv("KOCR_URL", ""))
+	ocrMaxImages := getEnvAsInt("OCR_MAX_IMAGES", 8)
+	ocrMinImageDimension := getEnvAsInt("OCR_MIN_IMAGE_DIMENSION", 200)
+	ocrMaxImageBytes := getEnvAsInt("OCR_MAX_IMAGE_BYTES", 8<<20)
+	ocrLanguages := strings.TrimSpace(getEnv("OCR_LANGUAGES", "jpn+eng"))
+	ocrMinTimeout := getEnvAsInt("OCR_MIN_TIMEOUT_SECONDS", 120)
 
 	return &Config{
 		Port:                             port,
@@ -73,9 +85,15 @@ func LoadConfig() (*Config, error) {
 		MaxTimeoutSecs:                   maxTimeout,
 		MaxConcurrentRequests:            maxConcurrent,
 		MaxStaticDirectRequestsPerMinute: maxStaticDirectRPM,
-		MaxStaticRequestsPerMinute:   maxStaticRPM,
-		MaxRenderedRequestsPerMinute: maxRenderedRPM,
-		DashboardHistoryLimit:        dashboardHistoryLimit,
+		MaxStaticRequestsPerMinute:       maxStaticRPM,
+		MaxRenderedRequestsPerMinute:     maxRenderedRPM,
+		DashboardHistoryLimit:            dashboardHistoryLimit,
+		KOCRURL:                          kocrURL,
+		OCRMaxImages:                     ocrMaxImages,
+		OCRMinImageDimension:             ocrMinImageDimension,
+		OCRMaxImageBytes:                 ocrMaxImageBytes,
+		OCRLanguages:                     ocrLanguages,
+		OCRMinTimeoutSecs:                ocrMinTimeout,
 	}, nil
 }
 

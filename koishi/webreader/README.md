@@ -16,9 +16,15 @@ Caller (gen / prag / etc.)
             ▼               ▼                ▼
      Jina Reader        Firecrawl       Direct HTTP
     (r.jina.ai)     (api.firecrawl.dev)  (in-container)
+                                             │
+                                             ▼ (optional, ocr=on)
+                                          kocr
+                                    (tesseract image OCR)
 ```
 
 This ensures callers never depend directly on specific third-party APIs or authentication details. When backend implementations are changed or extended (e.g., adding Firecrawl or a self-hosted crawler), caller code remains untouched.
+
+`webreader` can also delegate image OCR to the in-cluster [`kocr`](../kocr) service. This is opt-in per request (`ocr: "on"` in `static.direct` mode) and keeps the heavy OCR dependencies out of the Go image.
 
 ---
 
@@ -37,6 +43,7 @@ Fetch a webpage and return a JSON payload containing structured Markdown and met
   - `"rendered"`: Fetches the page after full JavaScript execution, e.g. for SPAs (via Firecrawl).
 - `language` (optional, string): Language / locale preference (e.g. `zh-CN`, `ja`, `en`), defaults to `DEFAULT_LANGUAGE`.
 - `remove_media` (optional, string): Media filter mode — `"on"` removes image URLs, video, audio, embedded media, and other non-text media while preserving image alternative text (for example, a pagination link label); `"off"` (default) preserves them.
+- `ocr` (optional, string): Image OCR mode — `"on"` recognizes text in page images and inserts it into the Markdown after the source image or image link's block-level container; `"off"` (default) leaves images untouched. Only supported with `mode: "static.direct"`, and only when the server has `KOCR_URL` configured. Pages whose content is entirely inside posters or flyer images become searchable with this option. Because OCR is CPU heavy, OCR requests use at least `OCR_MIN_TIMEOUT_SECONDS` (default 120) even when a smaller `timeout_seconds` is supplied.
 - `timeout_seconds` (optional, integer): Timeout override for the request.
 - `cache` (optional, string): `"on"` reads from cache and writes fresh results; `"off"` bypasses cache reads and does not write results; `"refresh"` bypasses the current entry and overwrites it with the fresh result; when omitted, cached results may be read but fresh results are not written.
 - `custom_headers` (optional, object): Additional HTTP headers to forward to the target/provider.
@@ -62,7 +69,23 @@ curl -X POST "http://webreader/v1/markdown" \
   -d '{"url":"https://www.tpo.or.jp/concert/?category=all","mode":"static.direct","cache":"off"}'
 ```
 
-`static.direct` mode supports `language`, `custom_headers`, `remove_media`, timeouts, and the existing cache options, with cache entries separated by mode. It returns the final URL after redirects, the page title and description, and Markdown with absolute links. It preserves page structure rather than applying article-only extraction. HTML/XHTML and plain text are supported; other content types and responses larger than 10 MiB are rejected. Browser `actions` are rejected in `static.direct` mode. The default User-Agent across all modes (`static`, `static.direct`, and `rendered`) is `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`; override it with `custom_headers: {"User-Agent": "..."}`.
+`static.direct` mode supports `language`, `custom_headers`, `remove_media`, `ocr`, timeouts, and the existing cache options, with cache entries separated by mode. It returns the final URL after redirects, the page title and description, and Markdown with absolute links. It preserves page structure rather than applying article-only extraction. HTML/XHTML and plain text are supported; other content types and responses larger than 10 MiB are rejected. Browser `actions` are rejected in `static.direct` mode. The default User-Agent across all modes (`static`, `static.direct`, and `rendered`) is `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`; override it with `custom_headers: {"User-Agent": "..."}`.
+
+When `ocr: "on"` is used, images referenced by `<img>` and links pointing directly at image files (for example a `詳細` link to a JPEG flyer) are fetched and sent to kocr. Images inside `header`, `nav`, `footer`, or `aside` are ignored, as are images smaller than `OCR_MIN_IMAGE_DIMENSION` and SVG/GIF files. At most `OCR_MAX_IMAGES` images are processed per page, in document order. Relative `srcset` candidates are resolved against the page URL, and the largest `w` candidate (or the highest `x` candidate when no `w` descriptor is present) is preferred. Recognized text is inserted as a `**OCR**` block after the source image/link's nearest block-level container; table cells and list items receive it inline after a `<br>`. The response `metadata.ocr` object reports `images`, `texts`, `empty`, `skipped`, `failed`, and `duration_ms`. Per-image OCR failures are logged and skipped; if the overall request deadline expires, the request fails. OCR mode is part of the cache key, so OCR and non-OCR results are cached separately.
+
+`static.direct` also decodes pages that declare no charset at all: if the response is not valid UTF-8, it tries Shift_JIS and EUC-JP and uses the decoding that looks like Japanese text.
+
+**Example Request (OCR a page whose content is inside images):**
+```bash
+curl -X POST "http://webreader/v1/markdown" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://kyudo-kaikan.org/event.html",
+    "mode": "static.direct",
+    "ocr": "on",
+    "timeout_seconds": 120
+  }'
+```
 
 **Example Request (JS-rendered page with browser actions):**
 ```bash
@@ -173,13 +196,19 @@ The service is configured via environment variables:
 | `FIRECRAWL_APIKEY` | `""` | API key for Firecrawl (required when `mode: "rendered"` is used) |
 | `REDIS_URL` | *(required)* | Redis connection URL, e.g. `redis://:PASSWORD@redis.ck-dev:6379` |
 | `REDIS_CACHE_TTL_SECONDS` | *(required)* | Positive cache expiration in seconds; service fails to start if absent or invalid |
-| `CACHE_KEY_PREFIX` | `webreader` | Prefix applied to every Redis cache key (for example, `webreader:markdown:v1:…`) |
+| `CACHE_KEY_PREFIX` | `webreader` | Prefix applied to every Redis cache key (the deployment uses `webreader:markdown:v3:`) |
 | `DEFAULT_TIMEOUT_SECONDS` | `45` | Default request timeout in seconds |
 | `MAX_TIMEOUT_SECONDS` | `180` | Maximum allowed request timeout in seconds |
 | `MAX_CONCURRENT_REQUESTS` | `1` | Parallel concurrency limit for each mode's worker pool (default: 1 = serialized per mode) |
 | `MAX_STATICDIRECT_REQUESTS_PER_MINUTE` | `60` | Maximum static.direct-mode outbound requests in any rolling 1-minute window |
 | `MAX_STATIC_REQUESTS_PER_MINUTE` | `60` | Maximum static-mode outbound requests in any rolling 1-minute window (0 = disabled) |
 | `MAX_RENDERED_REQUESTS_PER_MINUTE` | `60` | Maximum rendered-mode outbound requests in any rolling 1-minute window (0 = disabled) |
+| `KOCR_URL` | `""` | Base URL of the kocr service (for example `http://kocr`). When empty, requests with `ocr: "on"` are rejected |
+| `OCR_LANGUAGES` | `jpn+eng` | Tesseract language specification sent to kocr |
+| `OCR_MAX_IMAGES` | `8` | Maximum number of images OCR-ed per page |
+| `OCR_MIN_IMAGE_DIMENSION` | `200` | Images whose largest dimension is below this are skipped |
+| `OCR_MAX_IMAGE_BYTES` | `8388608` | Maximum size of a single image downloaded for OCR |
+| `OCR_MIN_TIMEOUT_SECONDS` | `120` | Minimum request timeout applied to `ocr: "on"` requests (still capped by `MAX_TIMEOUT_SECONDS`) |
 | `DASHBOARD_HISTORY_LIMIT` | `20` | Number of recent requests retained in the in-memory dashboard history |
 
 ---

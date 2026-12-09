@@ -44,7 +44,17 @@ spec:
             - name: DASHBOARD_HISTORY_LIMIT
               value: "200"
             - name: CACHE_KEY_PREFIX
-              value: "webreader:markdown:v2:"
+              value: "webreader:markdown:v3:"
+            - name: KOCR_URL
+              value: "http://kocr"
+            - name: OCR_LANGUAGES
+              value: "jpn+eng"
+            - name: OCR_MAX_IMAGES
+              value: "8"
+            - name: OCR_MIN_IMAGE_DIMENSION
+              value: "200"
+            - name: OCR_MAX_IMAGE_BYTES
+              value: "8388608"
             - name: FIRECRAWL_APIKEY
               value: "{{ tacet://org/Default/DevOps/Koishi/firecrawl.infos/api-key }}"
             - name: REDIS_URL

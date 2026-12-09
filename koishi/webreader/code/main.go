@@ -13,6 +13,7 @@ import (
 	"webreader/cache"
 	"webreader/config"
 	"webreader/handler"
+	"webreader/ocr"
 	"webreader/pool"
 	"webreader/provider"
 )
@@ -31,7 +32,18 @@ func main() {
 	registry := provider.NewRegistry("jina")
 
 	// Register providers
-	registry.Register(provider.NewDirectProvider())
+	var ocrClient *ocr.Client
+	if cfg.KOCRURL != "" {
+		ocrClient = ocr.NewClient(cfg.KOCRURL)
+		log.Printf("[INFO] Image OCR enabled via %s (languages=%s, max_images=%d)",
+			cfg.KOCRURL, cfg.OCRLanguages, cfg.OCRMaxImages)
+	}
+	registry.Register(provider.NewDirectProviderWithOCR(ocrClient, provider.OCRLimits{
+		MaxImages:         cfg.OCRMaxImages,
+		MinImageDimension: cfg.OCRMinImageDimension,
+		MaxImageBytes:     int64(cfg.OCRMaxImageBytes),
+		Languages:         cfg.OCRLanguages,
+	}))
 	jinaProvider := provider.NewJinaProvider(cfg.JinaAPIKey)
 	registry.Register(jinaProvider)
 
