@@ -19,12 +19,22 @@ func getHeaderCaseInsensitive(headers map[string]string, key string) string {
 	return ""
 }
 
+// OCR engines selectable through FetchOptions.OCREngine.
+const (
+	// OCREngineKOCR recognizes text with the in-cluster kocr (tesseract) service.
+	OCREngineKOCR = "kocr"
+	// OCREngineArondo recognizes text by delegating images to an LLM through arondo-cli.
+	OCREngineArondo = "arondo"
+)
+
 // FetchOptions contains options passed to a Provider for scraping/reading a URL.
 type FetchOptions struct {
-	URL           string                   `json:"url"`
-	Language      string                   `json:"language,omitempty"`
-	RemoveMedia   bool                     `json:"remove_media,omitempty"`
-	OCR           bool                     `json:"ocr,omitempty"`
+	URL         string `json:"url"`
+	Language    string `json:"language,omitempty"`
+	RemoveMedia bool   `json:"remove_media,omitempty"`
+	OCR         bool   `json:"ocr,omitempty"`
+	// OCREngine selects the OCR backend when OCR is true. Empty means kocr.
+	OCREngine     string                   `json:"ocr_engine,omitempty"`
 	CustomHeaders map[string]string        `json:"custom_headers,omitempty"`
 	Actions       []map[string]interface{} `json:"actions,omitempty"`
 }

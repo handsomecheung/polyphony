@@ -119,3 +119,27 @@ func TestLoadConfigMissingFirecrawlKeyError(t *testing.T) {
 		t.Fatalf("expected error when FIRECRAWL_APIKEY is missing, got cfg: %+v", cfg)
 	}
 }
+
+func TestLoadConfigArondoOCR(t *testing.T) {
+	for k, v := range map[string]string{
+		"DEFAULT_LANGUAGE":        "en",
+		"FIRECRAWL_APIKEY":        "k",
+		"REDIS_URL":               "redis://localhost:6379",
+		"REDIS_CACHE_TTL_SECONDS": "60",
+		"ARONDO_SERVER":           " http://arondo-prod ",
+		"ARONDO_CLIENT_TOKEN":     "tok",
+		"ARONDO_OCR_RUNNER_NAME":  "devbox",
+	} {
+		t.Setenv(k, v)
+	}
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ArondoServer != "http://arondo-prod" || cfg.ArondoToken != "tok" || cfg.ArondoRunnerName != "devbox" {
+		t.Fatalf("unexpected arondo config: %+v", cfg)
+	}
+	if cfg.ArondoCLIPath != "arondo-cli" || cfg.ArondoAgent != "auto" {
+		t.Fatalf("unexpected arondo defaults: path=%q agent=%q", cfg.ArondoCLIPath, cfg.ArondoAgent)
+	}
+}

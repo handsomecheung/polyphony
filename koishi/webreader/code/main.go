@@ -38,12 +38,27 @@ func main() {
 		log.Printf("[INFO] Image OCR enabled via %s (languages=%s, max_images=%d)",
 			cfg.KOCRURL, cfg.OCRLanguages, cfg.OCRMaxImages)
 	}
+	arondoClient := ocr.NewArondoClient(ocr.ArondoConfig{
+		Binary:      cfg.ArondoCLIPath,
+		Server:      cfg.ArondoServer,
+		ClientToken: cfg.ArondoToken,
+		RunnerID:    cfg.ArondoRunnerID,
+		RunnerName:  cfg.ArondoRunnerName,
+		Agent:       cfg.ArondoAgent,
+	})
+	cfg.ArondoOCREnabled = arondoClient.Enabled()
+	if cfg.ArondoOCREnabled {
+		log.Printf("[INFO] Arondo LLM OCR enabled via %s (agent=%s, runner_id=%q, runner_name=%q)",
+			cfg.ArondoServer, cfg.ArondoAgent, cfg.ArondoRunnerID, cfg.ArondoRunnerName)
+	} else if cfg.ArondoServer != "" || cfg.ArondoToken != "" {
+		log.Printf("[WARN] Arondo LLM OCR disabled: need ARONDO_SERVER, ARONDO_CLIENT_TOKEN and %q in PATH", cfg.ArondoCLIPath)
+	}
 	registry.Register(provider.NewDirectProviderWithOCR(ocrClient, provider.OCRLimits{
 		MaxImages:         cfg.OCRMaxImages,
 		MinImageDimension: cfg.OCRMinImageDimension,
 		MaxImageBytes:     int64(cfg.OCRMaxImageBytes),
 		Languages:         cfg.OCRLanguages,
-	}))
+	}).WithArondoOCR(arondoClient))
 	jinaProvider := provider.NewJinaProvider(cfg.JinaAPIKey)
 	registry.Register(jinaProvider)
 

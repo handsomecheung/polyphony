@@ -32,7 +32,7 @@ spec:
             - name: DEFAULT_TIMEOUT_SECONDS
               value: "45"
             - name: MAX_TIMEOUT_SECONDS
-              value: "180"
+              value: "600"
             - name: MAX_CONCURRENT_REQUESTS
               value: "1"
             - name: MAX_STATICDIRECT_REQUESTS_PER_MINUTE
@@ -55,6 +55,13 @@ spec:
               value: "200"
             - name: OCR_MAX_IMAGE_BYTES
               value: "8388608"
+            # LLM OCR (`ocr: "arondo"`) through arondo-cli.
+            - name: ARONDO_SERVER
+              value: "http://arondo-prod"
+            - name: ARONDO_CLIENT_TOKEN
+              value: "{{ tacet://org/Default/DevOps/Koishi/arondo-tokens/cli-devbox }}"
+            - name: ARONDO_OCR_AGENT
+              value: "auto"
             - name: FIRECRAWL_APIKEY
               value: "{{ tacet://org/Default/DevOps/Koishi/firecrawl.infos/api-key }}"
             - name: REDIS_URL

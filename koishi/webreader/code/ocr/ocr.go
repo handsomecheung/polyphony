@@ -19,6 +19,18 @@ const maxResponseBytes = 8 << 20
 // ErrNotConfigured is returned when no kocr endpoint is configured.
 var ErrNotConfigured = errors.New("ocr service is not configured")
 
+// Recognizer extracts text from a single image. Both the kocr HTTP client and
+// the arondo-cli based LLM client implement it.
+type Recognizer interface {
+	Enabled() bool
+	RecognizeImage(ctx context.Context, data []byte, filename, lang string) (string, error)
+}
+
+var (
+	_ Recognizer = (*Client)(nil)
+	_ Recognizer = (*ArondoClient)(nil)
+)
+
 // Client talks to the kocr HTTP API.
 type Client struct {
 	baseURL    string

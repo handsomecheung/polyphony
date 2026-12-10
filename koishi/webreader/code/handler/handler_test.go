@@ -283,7 +283,7 @@ func TestPostMarkdownCacheOffBypassesReadsAndDoesNotWrite(t *testing.T) {
 func TestPostMarkdownCacheRefreshOverwritesExistingEntry(t *testing.T) {
 	h, mock := setupTestHandler()
 	url := "https://example.com/cache-refresh-test"
-	key := cache.Key(h.cfg.CacheKeyPrefix, url, h.cfg.DefaultLanguage, string(FetchModeStatic), false, false, nil)
+	key := cache.Key(h.cfg.CacheKeyPrefix, url, h.cfg.DefaultLanguage, string(FetchModeStatic), false, "", nil)
 
 	for _, payload := range []string{
 		`{"url":"https://example.com/cache-refresh-test","cache":"on"}`,
@@ -702,7 +702,7 @@ func TestPostMarkdownOCRForwarded(t *testing.T) {
 	h.registry.Register(direct)
 
 	rec := httptest.NewRecorder()
-	h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"static.direct","ocr":"on"}`)))
+	h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"static.direct","ocr":"kocr"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -716,7 +716,7 @@ func TestPostMarkdownOCRRejectedOutsideDirectMode(t *testing.T) {
 	h.cfg.KOCRURL = "http://kocr"
 	for _, mode := range []string{"static", "rendered"} {
 		rec := httptest.NewRecorder()
-		h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"`+mode+`","ocr":"on"}`)))
+		h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"`+mode+`","ocr":"kocr"}`)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("mode=%s: expected status 400, got %d: %s", mode, rec.Code, rec.Body.String())
 		}
@@ -726,7 +726,7 @@ func TestPostMarkdownOCRRejectedOutsideDirectMode(t *testing.T) {
 func TestPostMarkdownOCRRejectedWhenUnconfigured(t *testing.T) {
 	h, _ := setupTestHandler()
 	rec := httptest.NewRecorder()
-	h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"static.direct","ocr":"on"}`)))
+	h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"static.direct","ocr":"kocr"}`)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "KOCR_URL") {
 		t.Fatalf("expected unconfigured OCR rejection, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -748,7 +748,7 @@ func TestPostMarkdownOCRCacheKey(t *testing.T) {
 	h.registry.Register(direct)
 	for _, payload := range []string{
 		`{"url":"https://example.com/ocr-cache","mode":"static.direct","cache":"on"}`,
-		`{"url":"https://example.com/ocr-cache","mode":"static.direct","cache":"on","ocr":"on"}`,
+		`{"url":"https://example.com/ocr-cache","mode":"static.direct","cache":"on","ocr":"kocr"}`,
 	} {
 		rec := httptest.NewRecorder()
 		h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(payload)))
@@ -758,5 +758,74 @@ func TestPostMarkdownOCRCacheKey(t *testing.T) {
 	}
 	if direct.calls != 2 {
 		t.Fatalf("expected OCR mode to create a distinct cache entry, got %d provider calls", direct.calls)
+	}
+}
+
+func TestPostMarkdownArondoOCRForwarded(t *testing.T) {
+	h, _ := setupTestHandler()
+	h.cfg.ArondoOCREnabled = true
+	direct := &mockProvider{name: "direct"}
+	h.registry.Register(direct)
+
+	rec := httptest.NewRecorder()
+	h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"static.direct","ocr":"arondo"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !direct.lastOptions.OCR || direct.lastOptions.OCREngine != provider.OCREngineArondo {
+		t.Fatalf("expected arondo OCR to be forwarded, got %+v", direct.lastOptions)
+	}
+}
+
+func TestPostMarkdownOnUsesKOCREngine(t *testing.T) {
+	h, _ := setupTestHandler()
+	h.cfg.KOCRURL = "http://kocr"
+	direct := &mockProvider{name: "direct"}
+	h.registry.Register(direct)
+
+	rec := httptest.NewRecorder()
+	h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"static.direct","ocr":"kocr"}`)))
+	if rec.Code != http.StatusOK || direct.lastOptions.OCREngine != provider.OCREngineKOCR {
+		t.Fatalf("expected kocr engine, got %d %+v", rec.Code, direct.lastOptions)
+	}
+}
+
+func TestPostMarkdownArondoOCRRejected(t *testing.T) {
+	h, _ := setupTestHandler()
+	h.cfg.KOCRURL = "http://kocr" // kocr being available must not enable arondo
+	rec := httptest.NewRecorder()
+	h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"static.direct","ocr":"arondo"}`)))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "arondo") {
+		t.Fatalf("expected unconfigured arondo rejection, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	h.cfg.ArondoOCREnabled = true
+	for _, mode := range []string{"static", "rendered"} {
+		rec := httptest.NewRecorder()
+		h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(`{"url":"https://example.com/ocr","mode":"`+mode+`","ocr":"arondo"}`)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("mode=%s: expected status 400, got %d", mode, rec.Code)
+		}
+	}
+}
+
+func TestPostMarkdownArondoOCRCacheKey(t *testing.T) {
+	h, _ := setupTestHandler()
+	h.cfg.KOCRURL = "http://kocr"
+	h.cfg.ArondoOCREnabled = true
+	direct := &mockProvider{name: "direct"}
+	h.registry.Register(direct)
+	for _, payload := range []string{
+		`{"url":"https://example.com/arondo-cache","mode":"static.direct","cache":"on","ocr":"kocr"}`,
+		`{"url":"https://example.com/arondo-cache","mode":"static.direct","cache":"on","ocr":"arondo"}`,
+	} {
+		rec := httptest.NewRecorder()
+		h.MarkdownHandler(rec, httptest.NewRequest(http.MethodPost, "/v1/markdown", strings.NewReader(payload)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	if direct.calls != 2 {
+		t.Fatalf("expected distinct cache entries per OCR engine, got %d provider calls", direct.calls)
 	}
 }

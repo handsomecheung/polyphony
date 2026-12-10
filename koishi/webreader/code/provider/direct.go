@@ -71,9 +71,10 @@ func (l OCRLimits) withDefaults() OCRLimits {
 
 // DirectProvider fetches and converts HTML within the service, without a hosted reader.
 type DirectProvider struct {
-	httpClient *http.Client
-	ocrClient  *ocr.Client
-	ocrLimits  OCRLimits
+	httpClient   *http.Client
+	ocrClient    *ocr.Client
+	arondoClient *ocr.ArondoClient
+	ocrLimits    OCRLimits
 }
 
 // NewDirectProvider creates a provider without image OCR support.
@@ -84,6 +85,31 @@ func NewDirectProvider() *DirectProvider {
 // NewDirectProviderWithOCR creates a provider that OCRs page images through kocr.
 func NewDirectProviderWithOCR(client *ocr.Client, limits OCRLimits) *DirectProvider {
 	return newDirectProvider(client, limits)
+}
+
+// WithArondoOCR enables the "arondo" OCR engine, which delegates images to an
+// LLM agent through arondo-cli. It returns the provider for chaining.
+func (d *DirectProvider) WithArondoOCR(client *ocr.ArondoClient) *DirectProvider {
+	d.arondoClient = client
+	return d
+}
+
+// recognizer returns the OCR backend selected by the request options.
+func (d *DirectProvider) recognizer(opts FetchOptions) (ocr.Recognizer, error) {
+	switch opts.OCREngine {
+	case "", OCREngineKOCR:
+		if !d.ocrClient.Enabled() {
+			return nil, fmt.Errorf("OCR requested but KOCR_URL is not configured")
+		}
+		return d.ocrClient, nil
+	case OCREngineArondo:
+		if !d.arondoClient.Enabled() {
+			return nil, fmt.Errorf("arondo OCR requested but arondo-cli is not configured (need ARONDO_SERVER, ARONDO_CLIENT_TOKEN and the arondo-cli binary)")
+		}
+		return d.arondoClient, nil
+	default:
+		return nil, fmt.Errorf("unknown OCR engine %q", opts.OCREngine)
+	}
 }
 
 func newDirectProvider(client *ocr.Client, limits OCRLimits) *DirectProvider {
@@ -103,8 +129,10 @@ func (d *DirectProvider) Fetch(ctx context.Context, opts FetchOptions) (*FetchRe
 	if len(opts.Actions) > 0 {
 		return nil, fmt.Errorf("browser actions are not supported in static.direct mode")
 	}
-	if opts.OCR && !d.ocrClient.Enabled() {
-		return nil, fmt.Errorf("OCR requested but KOCR_URL is not configured")
+	if opts.OCR {
+		if _, err := d.recognizer(opts); err != nil {
+			return nil, err
+		}
 	}
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, opts.URL, nil)
@@ -233,7 +261,11 @@ func (d *DirectProvider) fetchImageURL(ctx context.Context, data []byte, content
 	if opts.OCR {
 		stats := &ocrStats{images: 1}
 		ocrStart := time.Now()
-		text, err := d.recognizeImageData(ctx, data, mediaType, filename, d.ocrLimits.Languages, false)
+		rec, err := d.recognizer(opts)
+		if err != nil {
+			return nil, err
+		}
+		text, err := d.recognizeImageData(ctx, rec, data, mediaType, filename, d.ocrLimits.Languages, false)
 		switch {
 		case errors.Is(err, errOCRSkip):
 			stats.skipped++
@@ -463,10 +495,14 @@ func (d *DirectProvider) recognizeImage(ctx context.Context, target ocrTarget, d
 	if filename == "." || filename == "/" || filename == "" {
 		filename = "image"
 	}
-	return d.recognizeImageData(ctx, data, mediaType, filename, d.ocrLimits.Languages, true)
+	rec, err := d.recognizer(opts)
+	if err != nil {
+		return "", err
+	}
+	return d.recognizeImageData(ctx, rec, data, mediaType, filename, d.ocrLimits.Languages, true)
 }
 
-func (d *DirectProvider) recognizeImageData(ctx context.Context, data []byte, mediaType, filename, lang string, enforceMinDimension bool) (string, error) {
+func (d *DirectProvider) recognizeImageData(ctx context.Context, rec ocr.Recognizer, data []byte, mediaType, filename, lang string, enforceMinDimension bool) (string, error) {
 	switch mediaType {
 	case "image/svg+xml", "image/gif":
 		return "", errOCRSkip
@@ -482,7 +518,7 @@ func (d *DirectProvider) recognizeImageData(ctx context.Context, data []byte, me
 			return "", errOCRSkip
 		}
 	}
-	return d.ocrClient.RecognizeImage(ctx, data, filename, lang)
+	return rec.RecognizeImage(ctx, data, filename, lang)
 }
 
 func collectOCRTargets(doc *goquery.Document, baseURL *url.URL, limits OCRLimits) []ocrTarget {

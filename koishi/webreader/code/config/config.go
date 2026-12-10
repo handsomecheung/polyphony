@@ -30,6 +30,15 @@ type Config struct {
 	OCRMaxImageBytes                 int
 	OCRLanguages                     string
 	OCRMinTimeoutSecs                int
+	// Arondo OCR delegates images to an LLM through arondo-cli.
+	ArondoCLIPath    string
+	ArondoServer     string
+	ArondoToken      string
+	ArondoRunnerID   string
+	ArondoRunnerName string
+	ArondoAgent      string
+	// ArondoOCREnabled is set at startup once arondo-cli is verified usable.
+	ArondoOCREnabled bool
 }
 
 // LoadConfig loads configuration from environment variables with sensible defaults.
@@ -60,7 +69,7 @@ func LoadConfig() (*Config, error) {
 	}
 
 	defaultTimeout := getEnvAsInt("DEFAULT_TIMEOUT_SECONDS", 45)
-	maxTimeout := getEnvAsInt("MAX_TIMEOUT_SECONDS", 180)
+	maxTimeout := getEnvAsInt("MAX_TIMEOUT_SECONDS", 600)
 	maxConcurrent := getEnvAsInt("MAX_CONCURRENT_REQUESTS", 1)
 	maxStaticDirectRPM := getEnvAsInt("MAX_STATICDIRECT_REQUESTS_PER_MINUTE", getEnvAsInt("MAX_DIRECT_REQUESTS_PER_MINUTE", 60))
 	maxStaticRPM := getEnvAsInt("MAX_STATIC_REQUESTS_PER_MINUTE", 60)
@@ -71,7 +80,7 @@ func LoadConfig() (*Config, error) {
 	ocrMinImageDimension := getEnvAsInt("OCR_MIN_IMAGE_DIMENSION", 200)
 	ocrMaxImageBytes := getEnvAsInt("OCR_MAX_IMAGE_BYTES", 8<<20)
 	ocrLanguages := strings.TrimSpace(getEnv("OCR_LANGUAGES", "jpn+eng"))
-	ocrMinTimeout := getEnvAsInt("OCR_MIN_TIMEOUT_SECONDS", 120)
+	ocrMinTimeout := getEnvAsInt("OCR_MIN_TIMEOUT_SECONDS", 400)
 
 	return &Config{
 		Port:                             port,
@@ -94,6 +103,12 @@ func LoadConfig() (*Config, error) {
 		OCRMaxImageBytes:                 ocrMaxImageBytes,
 		OCRLanguages:                     ocrLanguages,
 		OCRMinTimeoutSecs:                ocrMinTimeout,
+		ArondoCLIPath:                    strings.TrimSpace(getEnv("ARONDO_CLI_PATH", "arondo-cli")),
+		ArondoServer:                     strings.TrimSpace(getEnv("ARONDO_SERVER", "")),
+		ArondoToken:                      strings.TrimSpace(getEnv("ARONDO_CLIENT_TOKEN", "")),
+		ArondoRunnerID:                   strings.TrimSpace(getEnv("ARONDO_OCR_RUNNER_ID", "")),
+		ArondoRunnerName:                 strings.TrimSpace(getEnv("ARONDO_OCR_RUNNER_NAME", "")),
+		ArondoAgent:                      strings.TrimSpace(getEnv("ARONDO_OCR_AGENT", "auto")),
 	}, nil
 }
 

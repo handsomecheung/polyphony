@@ -147,7 +147,7 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 		h.writeJSONError(w, http.StatusBadRequest, "Invalid 'remove_media' value", err.Error())
 		return
 	}
-	ocrEnabled, err := parseOCRMode(body.OCR)
+	ocrEngine, err := parseOCRMode(body.OCR)
 	if err != nil {
 		h.writeJSONError(w, http.StatusBadRequest, "Invalid 'ocr' value", err.Error())
 		return
@@ -157,7 +157,8 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 		URL:           body.URL,
 		Language:      language,
 		RemoveMedia:   removeMedia,
-		OCR:           ocrEnabled,
+		OCR:           ocrEngine != "",
+		OCREngine:     ocrEngine,
 		CustomHeaders: body.CustomHeaders,
 		Actions:       body.Actions,
 	}
@@ -175,14 +176,22 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 		h.writeJSONError(w, http.StatusBadRequest, "Browser actions are not supported in static.direct mode", "")
 		return
 	}
-	if ocrEnabled {
+	if ocrEngine != "" {
 		if mode != FetchModeStaticDirect {
 			h.writeJSONError(w, http.StatusBadRequest, "'ocr' is only supported in static.direct mode", "")
 			return
 		}
-		if h.cfg.KOCRURL == "" {
-			h.writeJSONError(w, http.StatusBadRequest, "'ocr' is not available on this server", "KOCR_URL is not configured")
-			return
+		switch ocrEngine {
+		case provider.OCREngineKOCR:
+			if h.cfg.KOCRURL == "" {
+				h.writeJSONError(w, http.StatusBadRequest, "'ocr' is not available on this server", "KOCR_URL is not configured")
+				return
+			}
+		case provider.OCREngineArondo:
+			if !h.cfg.ArondoOCREnabled {
+				h.writeJSONError(w, http.StatusBadRequest, "'ocr' value \"arondo\" is not available on this server", "arondo-cli is not configured (ARONDO_SERVER, ARONDO_CLIENT_TOKEN)")
+				return
+			}
 		}
 	}
 	if err := validateURL(opts.URL); err != nil {
@@ -196,7 +205,7 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cacheAllowed := len(body.CustomHeaders) == 0
-	cacheKey := cache.Key(h.cfg.CacheKeyPrefix, opts.URL, language, string(mode), opts.RemoveMedia, opts.OCR, opts.Actions)
+	cacheKey := cache.Key(h.cfg.CacheKeyPrefix, opts.URL, language, string(mode), opts.RemoveMedia, opts.OCREngine, opts.Actions)
 	record := h.history.add(opts.URL, body)
 	if cacheAllowed && cacheMode != cacheBypass && cacheMode != cacheOverwrite {
 		entry, err := h.cache.Get(r.Context(), cacheKey)
@@ -215,7 +224,7 @@ func (h *Handler) MarkdownHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	timeoutSeconds := body.TimeoutSeconds
-	if ocrEnabled && timeoutSeconds < h.cfg.OCRMinTimeoutSecs {
+	if ocrEngine != "" && timeoutSeconds < h.cfg.OCRMinTimeoutSecs {
 		// Image OCR is CPU heavy; avoid failing on the default page timeout.
 		timeoutSeconds = h.cfg.OCRMinTimeoutSecs
 	}
@@ -388,14 +397,18 @@ func parseRemoveMediaMode(value string) (bool, error) {
 	}
 }
 
-func parseOCRMode(value string) (bool, error) {
+// parseOCRMode maps the request's ocr value to an OCR engine name. An empty
+// result means OCR is disabled.
+func parseOCRMode(value string) (string, error) {
 	switch value {
 	case "", "off":
-		return false, nil
-	case "on":
-		return true, nil
+		return "", nil
+	case "kocr":
+		return provider.OCREngineKOCR, nil
+	case "arondo":
+		return provider.OCREngineArondo, nil
 	default:
-		return false, fmt.Errorf("must be \"on\" or \"off\"")
+		return "", fmt.Errorf("must be \"kocr\", \"arondo\", or \"off\"")
 	}
 }
 
