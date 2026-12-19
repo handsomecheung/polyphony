@@ -26,6 +26,9 @@ data:
           model: gemini/gemini-3.8-flash
           reasoning_effort: medium
 
+    general_settings:
+      store_model_in_db: true
+
     router_settings:
       routing_strategy: simple-shuffle
       allowed_fails: 3                      # Cool down the endpoint if it fails 3 consecutive times
