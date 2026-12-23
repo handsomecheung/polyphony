@@ -1,0 +1,528 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+const (
+	testIssuePath = "/v1/repos/example/project/issues"
+	testPullPath  = "/v1/repos/example/project/pulls"
+	testUpstream  = "/repos/example/project"
+	testAgent     = "test-agent-token-with-at-least-32-characters"
+	testClientID  = "Iv1.example"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type upstreamCall struct {
+	method string
+	path   string
+	body   map[string]any
+}
+
+type fixture struct {
+	handler        http.Handler
+	calls          []upstreamCall
+	issue          map[string]any
+	pull           map[string]any
+	upstream       func(*http.Request, map[string]any) (*http.Response, error)
+	tokenRejection int
+	audit          bytes.Buffer
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := settings{
+		ClientID:     testClientID,
+		Repositories: map[string]repository{"example/project": {ID: 123, InstallationID: 456}},
+		Agents: map[string]agent{
+			"writer": {Token: testAgent, Repositories: map[string][]string{
+				"example/project": {createIssue, updateIssue, closeIssue, createPull, listIssues, createComment},
+			}},
+			"editor": {Token: testAgent + "-editor", Repositories: map[string][]string{
+				"example/project": {updateIssue},
+			}},
+		},
+	}
+	if err := config.validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fixture{
+		issue: map[string]any{
+			"number": 7, "html_url": "https://github.com/example/project/issues/7",
+			"title": "Example", "state": "open", "state_reason": nil,
+		},
+		pull: map[string]any{
+			"number": 8, "html_url": "https://github.com/example/project/pull/8",
+			"title": "Example", "state": "open", "draft": true,
+			"head": map[string]any{"ref": "topic/foo", "repo": map[string]any{"id": 123}},
+			"base": map[string]any{"ref": "main"},
+		},
+	}
+	f.upstream = func(r *http.Request, body map[string]any) (*http.Response, error) {
+		switch r.URL.Path {
+		case testUpstream + "/issues":
+			f.issue["title"] = body["title"]
+			return response(201, f.issue), nil
+		case testUpstream + "/issues/7":
+			if r.Method == http.MethodPatch {
+				for k, v := range body {
+					f.issue[k] = v
+				}
+			}
+			return response(200, f.issue), nil
+		case testUpstream + "/pulls":
+			f.pull["draft"] = body["draft"]
+			return response(201, f.pull), nil
+		default:
+			t.Fatalf("unexpected upstream request %s %s", r.Method, r.URL.Path)
+			return nil, nil
+		}
+	}
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var body map[string]any
+		if r.Body != nil {
+			defer r.Body.Close()
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.calls = append(f.calls, upstreamCall{r.Method, r.URL.Path, body})
+		if r.Header.Get("X-GitHub-Api-Version") != "2026-03-10" {
+			t.Fatal("missing pinned GitHub API version")
+		}
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if r.URL.Path == "/app/installations/456/access_tokens" {
+			if f.tokenRejection != 0 {
+				return response(f.tokenRejection, map[string]string{"message": "private upstream details"}), nil
+			}
+			claims := &jwt.RegisteredClaims{}
+			_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
+				return &key.PublicKey, nil
+			}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer(testClientID), jwt.WithIssuedAt(), jwt.WithExpirationRequired())
+			if err != nil || claims.IssuedAt == nil || claims.ExpiresAt == nil {
+				t.Fatalf("invalid GitHub App JWT: %v", err)
+			}
+			if !reflect.DeepEqual(body["repository_ids"], []any{float64(123)}) {
+				t.Fatalf("incorrect installation token scope: %v", body)
+			}
+			permissions, ok := body["permissions"].(map[string]any)
+			if !ok || len(permissions) != 1 {
+				t.Fatalf("incorrect installation token permissions: %v", body)
+			}
+			for permission, access := range permissions {
+				if (access != "write" && !(permission == "issues" && access == "read")) || (permission != "issues" && permission != "pull_requests") {
+					t.Fatalf("unexpected permission: %v", permissions)
+				}
+				return response(201, map[string]any{
+					"token": fmt.Sprintf("token-for-%s-%s", permission, access), "expires_at": time.Now().Add(time.Hour),
+				}), nil
+			}
+		}
+		permission := "issues"
+		if strings.HasSuffix(r.URL.Path, "/pulls") {
+			permission = "pull_requests"
+		}
+		access := "write"
+		if r.Method == "GET" && r.URL.Path == testUpstream+"/issues" {
+			access = "read"
+		}
+		if token != "token-for-"+permission+"-"+access {
+			t.Fatalf("wrong installation token for %s", r.URL.Path)
+		}
+		return f.upstream(r, body)
+	})
+	github := newGitHub(&http.Client{Transport: transport}, "https://github.example", testClientID, key)
+	f.handler = newHandler(config, github, slog.New(slog.NewJSONHandler(&f.audit, nil)))
+	return f
+}
+
+func response(status int, body any) *http.Response {
+	w := httptest.NewRecorder()
+	writeJSON(w, status, body)
+	return w.Result()
+}
+
+func (f *fixture) send(method, path, body, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, req)
+	return w
+}
+
+func checkResponse(t *testing.T, w *httptest.ResponseRecorder, status int) map[string]any {
+	t.Helper()
+	if w.Code != status {
+		t.Fatalf("status %d, want %d: %s", w.Code, status, w.Body)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if status >= 400 {
+		if id := w.Header().Get("X-Request-ID"); id == "" || id != body["request_id"] {
+			t.Fatalf("missing or mismatched request ID: %s, %v", id, body)
+		}
+	}
+	return body
+}
+
+func TestCreateIssueResendsAndReusesInstallationToken(t *testing.T) {
+	f := newFixture(t)
+	for range 2 {
+		body := checkResponse(t, f.send("POST", "/v1/repos/Example/Project/issues", `{"title":" Test "}`, testAgent), 201)
+		if body["kind"] != "issue" || body["number"] != float64(7) || body["title"] != "Test" {
+			t.Fatalf("unexpected issue: %v", body)
+		}
+		if reason, ok := body["state_reason"]; !ok || reason != nil {
+			t.Fatalf("expected nullable state_reason: %v", body)
+		}
+	}
+	if len(f.calls) != 3 {
+		t.Fatalf("expected one token request and two issue writes, got %v", f.calls)
+	}
+}
+
+func TestEditAndCloseIssue(t *testing.T) {
+	f := newFixture(t)
+	path := testIssuePath + "/7"
+	checkResponse(t, f.send("PATCH", path, `{"body":""}`, testAgent+"-editor"), 200)
+	if call := f.calls[len(f.calls)-1]; !reflect.DeepEqual(call.body, map[string]any{"body": ""}) {
+		t.Fatalf("unexpected patch: %v", call)
+	}
+	checkResponse(t, f.send("POST", path+"/close", `{"reason":"completed"}`, testAgent+"-editor"), 403)
+	checkResponse(t, f.send("POST", path+"/close", `{"reason":"not_planned"}`, testAgent), 200)
+	closed := checkResponse(t, f.send("POST", path+"/close", `{"reason":"completed"}`, testAgent), 200)
+	if closed["state"] != "closed" || closed["state_reason"] != "not_planned" || f.calls[len(f.calls)-1].method != "GET" {
+		t.Fatalf("closed issue unexpectedly changed: %v, calls %v", closed, f.calls)
+	}
+}
+
+func TestIssueLabels(t *testing.T) {
+	f := newFixture(t)
+	upstream := f.upstream
+	f.upstream = func(r *http.Request, body map[string]any) (*http.Response, error) {
+		if labels, ok := body["labels"].([]any); ok {
+			assigned := make([]any, 0, len(labels))
+			for _, name := range labels {
+				assigned = append(assigned, map[string]any{"name": name})
+			}
+			f.issue["labels"] = assigned
+			delete(body, "labels")
+		}
+		return upstream(r, body)
+	}
+	for _, check := range []struct {
+		method, path, payload string
+		status                int
+		labels                []any
+	}{
+		{"POST", testIssuePath, `{"title":"Label example","labels":["bug","help wanted"]}`, 201, []any{"bug", "help wanted"}},
+		{"PATCH", testIssuePath + "/7", `{"labels":["enhancement"]}`, 200, []any{"enhancement"}},
+		{"PATCH", testIssuePath + "/7", `{"title":"New title"}`, 200, []any{"enhancement"}},
+		{"PATCH", testIssuePath + "/7", `{"labels":[]}`, 200, []any{}},
+	} {
+		body := checkResponse(t, f.send(check.method, check.path, check.payload, testAgent), check.status)
+		if !reflect.DeepEqual(body["labels"], check.labels) {
+			t.Fatalf("%s %s: got labels %v, want %v", check.method, check.payload, body["labels"], check.labels)
+		}
+	}
+}
+
+func TestListOpenIssuesPreservesPaginationAfterFilteringPRs(t *testing.T) {
+	f := newFixture(t)
+	f.issue["body"] = "Fingerprint: sample-id"
+	f.issue["labels"] = []string{"status:ready-for-qa"}
+	f.upstream = func(r *http.Request, _ map[string]any) (*http.Response, error) {
+		query := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != testUpstream+"/issues" || query.Get("state") != "open" ||
+			query.Get("labels") != "status:ready-for-qa,help wanted" || query.Get("per_page") != "2" {
+			t.Fatalf("unexpected GitHub issue list request: %s %s", r.Method, r.URL)
+		}
+		pr := map[string]any{"pull_request": map[string]any{}}
+		switch query.Get("page") {
+		case "":
+			resp := response(200, []any{pr, f.issue})
+			resp.Header.Set("Link", `<https://api.github.com/repositories/123/issues?labels=bug,enhancement&page=2>; rel="next"`)
+			return resp, nil
+		case "2":
+			resp := response(200, []any{pr, pr})
+			resp.Header.Set("Link", `<https://api.github.com/repositories/123/issues?page=1>; rel="prev", <https://api.github.com/repositories/123/issues?page=3>; rel="next"`)
+			return resp, nil
+		case "3":
+			resp := response(200, []any{})
+			resp.Header.Set("Link", `<https://api.github.com/repositories/123/issues?page=2>; rel="prev"`)
+			return resp, nil
+		default:
+			t.Fatalf("unexpected page: %s", query.Get("page"))
+			return nil, nil
+		}
+	}
+	path := testIssuePath + "?labels=status%3Aready-for-qa%2Chelp+wanted&per_page=2"
+	page := checkResponse(t, f.send("GET", path, "", testAgent), 200)
+	issues, ok := page["issues"].([]any)
+	if !ok || len(issues) != 1 || page["next_page"] != float64(2) {
+		t.Fatalf("unexpected issue page: %v", page)
+	}
+	issue := issues[0].(map[string]any)
+	if issue["body"] != f.issue["body"] || !reflect.DeepEqual(issue["labels"], []any{"status:ready-for-qa"}) {
+		t.Fatalf("missing fingerprint or labels: %v", issue)
+	}
+	for _, check := range []struct {
+		query string
+		next  any
+	}{{"&page=2", float64(3)}, {"&page=3", nil}} {
+		page := checkResponse(t, f.send("GET", path+check.query, "", testAgent), 200)
+		if !reflect.DeepEqual(page["issues"], []any{}) || page["next_page"] != check.next {
+			t.Fatalf("unexpected issue page: %v", page)
+		}
+	}
+	if len(f.calls) != 4 {
+		t.Fatalf("expected one read token and three list requests, got %v", f.calls)
+	}
+}
+
+func TestCreateIssueComment(t *testing.T) {
+	f := newFixture(t)
+	upstream := f.upstream
+	const markdown = "Muse QA passed\n\nEnvironment: https://preview.example"
+	const commentURL = "https://github.com/example/project/issues/7#issuecomment-456"
+	f.upstream = func(r *http.Request, body map[string]any) (*http.Response, error) {
+		if r.Method == "GET" && r.URL.Path == testUpstream+"/issues" {
+			if r.URL.Query().Get("state") != "open" || r.URL.Query().Has("labels") {
+				t.Fatalf("expected unfiltered open issue listing, got %s", r.URL)
+			}
+			return response(200, []any{}), nil
+		}
+		if r.URL.Path != testUpstream+"/issues/7/comments" {
+			return upstream(r, body)
+		}
+		if r.Method != "POST" || !reflect.DeepEqual(body, map[string]any{"body": markdown}) {
+			t.Fatalf("unexpected GitHub comment write: %s %v", r.Method, body)
+		}
+		return response(201, map[string]any{"id": 456, "html_url": commentURL, "body": markdown}), nil
+	}
+	path := testIssuePath + "/7/comments"
+	payload := `{"body":"Muse QA passed\n\nEnvironment: https://preview.example"}`
+	checkResponse(t, f.send("GET", testIssuePath, "", testAgent), 200)
+	comment := checkResponse(t, f.send("POST", path, payload, testAgent), 201)
+	if comment["kind"] != "issue_comment" || comment["id"] != float64(456) ||
+		comment["number"] != float64(7) || comment["body"] != markdown || comment["url"] != commentURL {
+		t.Fatalf("unexpected comment response: %v", comment)
+	}
+	if len(f.calls) != 5 || f.calls[2].path != "/app/installations/456/access_tokens" ||
+		f.calls[3].method != "GET" || f.calls[4].method != "POST" {
+		t.Fatalf("expected a separate write token, issue lookup, then comment creation, got %v", f.calls)
+	}
+}
+
+func TestPRNumberCannotBeUpdatedAsIssue(t *testing.T) {
+	f := newFixture(t)
+	f.issue["pull_request"] = map[string]any{}
+	for _, w := range []*httptest.ResponseRecorder{
+		f.send("PATCH", testIssuePath+"/7", `{"title":"Updated"}`, testAgent),
+		f.send("POST", testIssuePath+"/7/close", `{"reason":"completed"}`, testAgent),
+		f.send("POST", testIssuePath+"/7/comments", `{"body":"QA passed"}`, testAgent),
+	} {
+		if body := checkResponse(t, w, 404); body["code"] != "issue_not_found" {
+			t.Fatalf("unexpected error: %v", body)
+		}
+	}
+	for _, call := range f.calls {
+		if strings.HasPrefix(call.path, testUpstream) && call.method != "GET" {
+			t.Fatalf("unexpected mutation: %v", call)
+		}
+	}
+}
+
+func TestCreatePullAndReportDuplicate(t *testing.T) {
+	f := newFixture(t)
+	payload := `{"title":"PR","head":"topic/foo","base":"main"}`
+	created := checkResponse(t, f.send("POST", testPullPath, payload, testAgent), 201)
+	if created["draft"] != true || created["head"] != "topic/foo" {
+		t.Fatalf("unexpected PR: %v", created)
+	}
+	f.upstream = func(r *http.Request, _ map[string]any) (*http.Response, error) {
+		if r.Method == "POST" {
+			return response(422, map[string]string{"message": "Validation failed"}), nil
+		}
+		query := r.URL.Query()
+		if query.Get("head") != "example:topic/foo" || query.Get("base") != "main" || query.Get("state") != "open" {
+			t.Fatalf("incorrect duplicate lookup: %v", query)
+		}
+		fork := map[string]any{
+			"head": map[string]any{"ref": "topic/foo", "repo": map[string]any{"id": 999}},
+			"base": map[string]any{"ref": "main"},
+		}
+		return response(200, []any{fork, f.pull}), nil
+	}
+	duplicate := checkResponse(t, f.send("POST", testPullPath, payload, testAgent), 409)
+	details, ok := duplicate["details"].(map[string]any)
+	if duplicate["code"] != "pull_request_already_exists" || !ok || details["number"] != float64(8) || details["url"] != f.pull["html_url"] {
+		t.Fatalf("unexpected duplicate response: %v", duplicate)
+	}
+}
+
+func TestRejectUnauthenticatedAndInvalidRequests(t *testing.T) {
+	f := newFixture(t)
+	w := f.send("POST", testIssuePath, `{"title":"Issue"}`, "wrong")
+	checkResponse(t, w, 401)
+	if w.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Fatal("missing authentication challenge")
+	}
+
+	for _, check := range []struct{ method, path, body string }{
+		{"POST", testIssuePath, `{"title":null}`},
+		{"POST", testIssuePath, `{"title":"Hello"}{}`},
+		{"PATCH", testIssuePath + "/7", `{}`},
+		{"PATCH", testIssuePath + "/7", `{"body":null}`},
+		{"PATCH", testIssuePath + "/7", `{"state":"closed"}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":null}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":"bug"}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":[null]}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":[" "]}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":[123]}`},
+		{"POST", testPullPath, `{"title":"PR","head":"topic","base":"main","labels":["bug"]}`},
+		{"GET", testIssuePath + "?page=0", ""},
+		{"GET", testIssuePath + "?per_page=101", ""},
+		{"GET", testIssuePath + "?page=1&page=2", ""},
+		{"GET", testIssuePath + "?labels=bug,,help+wanted", ""},
+		{"POST", testIssuePath + "/7/comments", `{"body":"  "}`},
+		{"POST", testIssuePath + "/7/comments", `{"body":"QA passed","title":"Extra"}`},
+		{"PATCH", testIssuePath + "/0", `{"title":"Edit"}`},
+		{"POST", testIssuePath + "/7/close", `{"reason":"completed","title":"Edit"}`},
+		{"POST", testPullPath, `{"title":"PR","head":"fork:feature","base":"main"}`},
+		{"POST", testPullPath, `{"title":"PR","head":"main","base":"main"}`},
+		{"POST", testPullPath, `{"title":"PR","head":"topic","base":"main","draft":"true"}`},
+	} {
+		checkResponse(t, f.send(check.method, check.path, check.body, testAgent), 422)
+	}
+	checkResponse(t, f.send("POST", "/v1/repos/example/other/issues", `{"title":"Denied"}`, testAgent), 403)
+	checkResponse(t, f.send("GET", testIssuePath, "", ""), 401)
+	checkResponse(t, f.send("GET", testIssuePath, "", testAgent+"-editor"), 403)
+	checkResponse(t, f.send("POST", testIssuePath+"/7/comments", `{"body":"Denied"}`, testAgent+"-editor"), 403)
+	checkResponse(t, f.send("DELETE", testIssuePath, "", testAgent), 405)
+	checkResponse(t, f.send("GET", "/missing", "", testAgent), 404)
+	if len(f.calls) != 0 {
+		t.Fatalf("unexpected GitHub traffic: %v", f.calls)
+	}
+}
+
+func TestInstallationTokenRejectionReportsGitHubStatus(t *testing.T) {
+	f := newFixture(t)
+	f.tokenRejection = http.StatusUnprocessableEntity
+	w := f.send("POST", testIssuePath, `{"title":"Example"}`, testAgent)
+	body := checkResponse(t, w, http.StatusBadGateway)
+	if body["code"] != "github_auth_failed" || len(f.calls) != 1 || f.calls[0].path != "/app/installations/456/access_tokens" {
+		t.Fatalf("expected a token rejection before the issue write: %v, %v", body, f.calls)
+	}
+	details, _ := body["details"].(map[string]any)
+	if details["github_status"] != float64(http.StatusUnprocessableEntity) {
+		t.Fatalf("missing GitHub status in API response: %v", body)
+	}
+	var log map[string]any
+	if err := json.Unmarshal(f.audit.Bytes(), &log); err != nil || log["github_status"] != details["github_status"] {
+		t.Fatalf("missing GitHub status in audit log: %s", &f.audit)
+	}
+	if strings.Contains(w.Body.String(), "private upstream details") || strings.Contains(f.audit.String(), "private upstream details") {
+		t.Fatal("upstream response body was exposed")
+	}
+}
+
+func TestAmbiguousWriteDoesNotRetry(t *testing.T) {
+	f := newFixture(t)
+	f.upstream = func(*http.Request, map[string]any) (*http.Response, error) {
+		return nil, errors.New("connection dropped")
+	}
+	body := checkResponse(t, f.send("POST", testIssuePath, `{"title":"May have been written"}`, testAgent), 503)
+	if body["code"] != "outcome_unknown" || len(f.calls) != 2 {
+		t.Fatalf("unexpected error or calls: %v, %v", body, f.calls)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	f := newFixture(t)
+	f.upstream = func(*http.Request, map[string]any) (*http.Response, error) {
+		r := response(403, nil)
+		r.Header.Set("Retry-After", "20")
+		return r, nil
+	}
+	w := f.send("POST", testIssuePath, `{"title":"Issue"}`, testAgent)
+	body := checkResponse(t, w, 429)
+	if w.Header().Get("Retry-After") != "20" || body["code"] != "rate_limited" || len(f.calls) != 2 {
+		t.Fatalf("unexpected rate-limit response: %v, %v, %v", w.Header(), body, f.calls)
+	}
+}
+
+func TestOpenAPIRoutes(t *testing.T) {
+	f := newFixture(t)
+	const prefix = "/v1/repos/{owner}/{repo}"
+	w := f.send("GET", "/openapi.json", "", "")
+	var spec struct {
+		Paths map[string]map[string]struct {
+			OperationID string             `json:"operationId"`
+			Security    []map[string][]any `json:"security"`
+			Parameters  []struct{ Name string }
+		}
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &spec) != nil || len(spec.Paths) != 5 {
+		t.Fatal("expected OpenAPI JSON with five paths")
+	}
+	for _, check := range []struct{ path, method, operation string }{
+		{"/issues", "post", createIssue},
+		{"/issues", "get", listIssues},
+		{"/issues/{number}", "patch", updateIssue},
+		{"/issues/{number}/close", "post", closeIssue},
+		{"/issues/{number}/comments", "post", createComment},
+		{"/pulls", "post", createPull},
+	} {
+		op := spec.Paths[prefix+check.path][check.method]
+		if op.OperationID != check.operation || !reflect.DeepEqual(op.Security, []map[string][]any{{"HTTPBearer": {}}}) {
+			t.Fatalf("unexpected OpenAPI operation: %+v", op)
+		}
+		for _, parameter := range op.Parameters {
+			if strings.EqualFold(parameter.Name, "Idempotency-Key") {
+				t.Fatalf("unexpected idempotency header in %s", check.operation)
+			}
+		}
+	}
+}
+
+func TestWorkflowDocumentation(t *testing.T) {
+	f := newFixture(t)
+	const path = "/docs/issue-label-workflow"
+	docs := f.send("GET", "/docs", "", "")
+	if docs.Code != http.StatusOK || !strings.Contains(docs.Body.String(), path) {
+		t.Fatal("Swagger UI is missing the workflow link")
+	}
+	page := f.send("GET", path, "", "")
+	if page.Code != http.StatusOK || page.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+		!strings.Contains(page.Body.String(), "<table>") || !strings.Contains(page.Body.String(), "status:needs-fix") {
+		t.Fatal("expected the rendered issue label workflow")
+	}
+}

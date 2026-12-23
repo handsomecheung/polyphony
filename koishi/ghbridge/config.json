@@ -1,0 +1,34 @@
+{
+  "github_app_client_id": "{{ tacet://org/Default/DevOps/Koishi/ghbridge/client-id }}",
+  "repositories": {
+    "handsomecheung/ck-apps": {
+      "repository_id": "{{ tacet://org/Default/DevOps/Koishi/ghbridge/repository-id.handsomecheung.ck-apps }}",
+      "installation_id": "{{ tacet://org/Default/DevOps/Koishi/ghbridge/installation-id }}"
+    },
+    "handsomecheung/polyphony": {
+      "repository_id": "{{ tacet://org/Default/DevOps/Koishi/ghbridge/repository-id.handsomecheung.polyphony }}",
+      "installation_id": "{{ tacet://org/Default/DevOps/Koishi/ghbridge/installation-id }}"
+    }
+  },
+  "agents": {
+    "muse": {
+      "token": "{{ tacet://org/Default/DevOps/Koishi/ghbridge/agent-token.muse }}",
+      "repositories": {
+        "handsomecheung/ck-apps": [
+          "create_issue",
+          "update_issue",
+          "close_issue",
+          "list_issues",
+          "create_issue_comment"
+        ],
+        "handsomecheung/polyphony": [
+          "create_issue",
+          "update_issue",
+          "close_issue",
+          "list_issues",
+          "create_issue_comment"
+        ]
+      }
+    }
+  }
+}

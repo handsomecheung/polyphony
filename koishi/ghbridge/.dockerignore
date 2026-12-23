@@ -1,0 +1,10 @@
+**
+!code/
+!code/*.go
+!code/go.mod
+!code/go.sum
+!code/openapi.json
+!code/docs.html
+!code/ISSUE-LABEL-WORKFLOW.md
+!code/redoc.html
+code/*_test.go
