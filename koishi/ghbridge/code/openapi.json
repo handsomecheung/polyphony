@@ -937,7 +937,7 @@
               "minLength": 1
             },
             "title": "Labels",
-            "description": "Label names to apply to the new issue."
+            "description": "Label names to apply to the new issue. New issues default to status:needs-triage when no status:* label is supplied; status:needs-fix is rejected on creation. Conflicting status:* labels are rejected."
           }
         },
         "additionalProperties": false,
@@ -1043,7 +1043,7 @@
               "minLength": 1
             },
             "title": "Labels",
-            "description": "Replacement label names. Omit to keep the current labels, or send an empty array to clear them."
+            "description": "Replacement label names. Omit to keep the current labels, or send an empty array to clear them. status:* changes must follow the allowed transitions; status:needs-triage to status:needs-fix is reserved for humans on GitHub."
           }
         },
         "additionalProperties": false,

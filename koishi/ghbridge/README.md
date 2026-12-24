@@ -21,9 +21,11 @@ Issue and pull request objects include `kind`, `repository`, `number`, `url`, `t
 
 `list_issues` returns `issues` and a nullable `next_page`. Each issue includes its Markdown `body` for fingerprint matching. Use `?labels=status:ready-for-qa` to find QA candidates. Multiple comma-separated labels require all those labels. Keep the filters and page size when using `next_page`, and continue until it is `null`. An empty page can occur when a GitHub page contains only pull requests. [GitHub issue listing](https://docs.github.com/en/rest/issues/issues#list-repository-issues)
 
+`create_issue` defaults the issue to the `status:needs-triage` label when no `status:*` label is supplied. New issues may explicitly start in `status:needs-triage` or `status:needs-human`; creating an issue with `status:needs-fix` is rejected. Every issue should keep exactly one `status:*` label.
+
 `create_issue_comment` returns the comment's `id`, `url`, and `body`, with `number` identifying the target issue. For example, send `{"body":"Muse QA passed (environment: https://dev.example.org)"}`.
 
-Send `labels` as an array of label names, such as `["bug", "help wanted"]`. On an update, the array replaces all current labels. Omit it to keep them, or send `[]` to clear them.
+Send `labels` as an array of label names, such as `["bug", "help wanted"]`. On an update, the array replaces all current labels. Omit it to keep them, or send `[]` to clear them. `ghbridge` validates `status:*` labels against the [issue label workflow](code/ISSUE-LABEL-WORKFLOW.md): updates must follow the allowed status transitions, and the `status:needs-triage` to `status:needs-fix` transition is reserved for humans on GitHub. A label write keeps at most one `status:*` label and rejects conflicting status labels.
 
 Errors include `code`, `message`, and `request_id`. Some have a `details` object. `pull_request_already_exists` includes the existing PR number and URL. `X-Request-ID` identifies the individual HTTP request in the service log.
 

@@ -242,7 +242,7 @@ func TestIssueLabels(t *testing.T) {
 		status                int
 		labels                []any
 	}{
-		{"POST", testIssuePath, `{"title":"Label example","labels":["bug","help wanted"]}`, 201, []any{"bug", "help wanted"}},
+		{"POST", testIssuePath, `{"title":"Label example","labels":["bug","help wanted"]}`, 201, []any{"bug", "help wanted", "status:needs-triage"}},
 		{"PATCH", testIssuePath + "/7", `{"labels":["enhancement"]}`, 200, []any{"enhancement"}},
 		{"PATCH", testIssuePath + "/7", `{"title":"New title"}`, 200, []any{"enhancement"}},
 		{"PATCH", testIssuePath + "/7", `{"labels":[]}`, 200, []any{}},
@@ -250,6 +250,134 @@ func TestIssueLabels(t *testing.T) {
 		body := checkResponse(t, f.send(check.method, check.path, check.payload, testAgent), check.status)
 		if !reflect.DeepEqual(body["labels"], check.labels) {
 			t.Fatalf("%s %s: got labels %v, want %v", check.method, check.payload, body["labels"], check.labels)
+		}
+	}
+}
+
+func TestCreateIssueDefaultStatusAndNeedsFixRejection(t *testing.T) {
+	f := newFixture(t)
+	upstream := f.upstream
+	f.upstream = func(r *http.Request, body map[string]any) (*http.Response, error) {
+		if labels, ok := body["labels"].([]any); ok {
+			assigned := make([]any, 0, len(labels))
+			for _, name := range labels {
+				assigned = append(assigned, map[string]any{"name": name})
+			}
+			f.issue["labels"] = assigned
+		}
+		return upstream(r, body)
+	}
+
+	for _, check := range []struct {
+		payload string
+		labels  []any
+	}{
+		{`{"title":"No labels"}`, []any{"status:needs-triage"}},
+		{`{"title":"Bug","labels":["bug"]}`, []any{"bug", "status:needs-triage"}},
+		{`{"title":"Explicit","labels":["status:needs-triage","bug"]}`, []any{"status:needs-triage", "bug"}},
+		{`{"title":"Manual","labels":["status:needs-human","manual-only"]}`, []any{"status:needs-human", "manual-only"}},
+	} {
+		body := checkResponse(t, f.send("POST", testIssuePath, check.payload, testAgent), 201)
+		if !reflect.DeepEqual(body["labels"], check.labels) {
+			t.Fatalf("POST %s: got labels %v, want %v", check.payload, body["labels"], check.labels)
+		}
+	}
+
+	callsBefore := len(f.calls)
+	for _, payload := range []string{
+		`{"title":"Skip triage","labels":["bug","status:needs-fix"]}`,
+		`{"title":"Two statuses","labels":["status:needs-triage","status:needs-human"]}`,
+		`{"title":"Invalid initial","labels":["status:in-progress"]}`,
+		`{"title":"Unknown status","labels":["status:unknown"]}`,
+	} {
+		w := f.send("POST", testIssuePath, payload, testAgent)
+		body := checkResponse(t, w, 422)
+		if payload == `{"title":"Skip triage","labels":["bug","status:needs-fix"]}` {
+			message, _ := body["message"].(string)
+			if body["code"] != "invalid_request" || !strings.Contains(message, "status:needs-triage") {
+				t.Fatalf("expected a status:needs-triage hint: %v", body)
+			}
+		}
+	}
+	if len(f.calls) != callsBefore {
+		t.Fatalf("rejected issue creation reached GitHub: %v", f.calls[callsBefore:])
+	}
+}
+
+func TestStatusTransitions(t *testing.T) {
+	f := newFixture(t)
+	upstream := f.upstream
+	f.upstream = func(r *http.Request, body map[string]any) (*http.Response, error) {
+		if labels, ok := body["labels"].([]any); ok {
+			assigned := make([]any, 0, len(labels))
+			for _, name := range labels {
+				assigned = append(assigned, map[string]any{"name": name})
+			}
+			f.issue["labels"] = assigned
+			delete(body, "labels")
+		}
+		return upstream(r, body)
+	}
+
+	type transitionCase struct {
+		from, to string
+		status   int
+	}
+	cases := []transitionCase{
+		{statusNeedsTriage, statusNeedsHuman, 200},
+		{statusNeedsTriage, statusNeedsFix, 403},
+		{statusNeedsTriage, statusInProgress, 422},
+		{statusNeedsTriage, statusVerified, 422},
+		{statusNeedsFix, statusInProgress, 200},
+		{statusNeedsFix, statusNeedsTriage, 422},
+		{statusInProgress, statusInReview, 200},
+		{statusInProgress, statusNeedsFix, 200},
+		{statusInProgress, statusReadyForQA, 422},
+		{statusInReview, statusReadyForQA, 200},
+		{statusInReview, statusNeedsFix, 422},
+		{statusReadyForQA, statusVerified, 200},
+		{statusReadyForQA, statusNeedsFix, 200},
+		{statusVerified, statusNeedsFix, 422},
+		{statusNeedsHuman, statusInProgress, 422},
+	}
+	for _, check := range cases {
+		f.issue["labels"] = []any{check.from, "bug"}
+		f.calls = nil
+		payload := fmt.Sprintf(`{"labels":["bug","%s"]}`, check.to)
+		body := checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), check.status)
+		if check.status == 200 {
+			if !reflect.DeepEqual(body["labels"], []any{"bug", check.to}) {
+				t.Fatalf("%s -> %s: unexpected labels %v", check.from, check.to, body["labels"])
+			}
+		} else {
+			if check.status == 403 && body["code"] != "forbidden" {
+				t.Fatalf("%s -> %s: unexpected error %v", check.from, check.to, body)
+			}
+			for _, call := range f.calls {
+				if call.method == http.MethodPatch {
+					t.Fatalf("%s -> %s: rejected transition reached GitHub: %v", check.from, check.to, call)
+				}
+			}
+		}
+	}
+
+	f.issue["labels"] = []any{"status:needs-fix", "bug"}
+	f.calls = nil
+	body := checkResponse(t, f.send("PATCH", testIssuePath+"/7",
+		`{"labels":["status:in-progress","bug","status:in-progress"]}`, testAgent), 200)
+	if !reflect.DeepEqual(body["labels"], []any{"status:in-progress", "bug"}) {
+		t.Fatalf("duplicate status label was not cleaned up: %v", body["labels"])
+	}
+	for _, payload := range []string{
+		`{"labels":["bug","status:in-progress","status:in-review"]}`,
+		`{"labels":["bug","status:future"]}`,
+	} {
+		f.calls = nil
+		checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), 422)
+		for _, call := range f.calls {
+			if call.method == http.MethodPatch {
+				t.Fatalf("invalid status labels reached GitHub: %v", call)
+			}
 		}
 	}
 }
@@ -522,7 +650,8 @@ func TestWorkflowDocumentation(t *testing.T) {
 	}
 	page := f.send("GET", path, "", "")
 	if page.Code != http.StatusOK || page.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
-		!strings.Contains(page.Body.String(), "<table>") || !strings.Contains(page.Body.String(), "status:needs-fix") {
+		!strings.Contains(page.Body.String(), "<table>") || !strings.Contains(page.Body.String(), "status:needs-fix") ||
+		!strings.Contains(page.Body.String(), "status:needs-triage") {
 		t.Fatal("expected the rendered issue label workflow")
 	}
 }

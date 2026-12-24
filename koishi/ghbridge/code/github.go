@@ -352,6 +352,13 @@ func (g *gitHub) changeIssue(ctx context.Context, repo string, spec repository, 
 	if payload["state"] == "closed" && current.State == "closed" {
 		return current.result(repo, false, false)
 	}
+	if labels, ok := payload["labels"].([]string); ok {
+		validated, problem := validateUpdateStatus(labels, current)
+		if problem != nil {
+			return nil, problem
+		}
+		payload["labels"] = validated
+	}
 
 	var updated gitHubResource
 	resp, problem := g.call(ctx, http.MethodPatch, path, token, http.StatusOK, payload, &updated, true)

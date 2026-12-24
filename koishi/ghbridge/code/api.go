@@ -200,6 +200,9 @@ func (a *api) execute(r *http.Request, agentID, repo, operation string, number i
 	spec := a.settings.Repositories[repo]
 	switch operation {
 	case createIssue:
+		if problem := prepareCreateIssue(payload); problem != nil {
+			return nil, problem
+		}
 		return a.github.createIssue(r.Context(), repo, spec, payload)
 	case createPull:
 		return a.github.createPull(r.Context(), repo, spec, payload)

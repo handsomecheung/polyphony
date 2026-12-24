@@ -8,12 +8,27 @@ Every issue in this workflow has exactly one `status:*` label. Replace the curre
 
 | Status | Meaning |
 | --- | --- |
+| `status:needs-triage` | Default initial state for a newly created issue; awaits human triage and confirmation |
 | `status:needs-fix` | Open for a coding agent to claim or retry |
 | `status:in-progress` | Claimed by a coding agent working on a branch |
 | `status:in-review` | Pull request opened and awaiting deployment to Dev |
 | `status:ready-for-qa` | Dev deployment passed health checks and awaits Muse |
 | `status:verified` | Muse verified the fix and the pull request awaits merge |
 | `status:needs-human` | Automation is paused for human intervention |
+
+### Allowed status transitions
+
+Agents must use one of these transitions. `ghbridge` rejects other status changes with `422 invalid_request`. The `status:needs-triage` to `status:needs-fix` transition is currently reserved for humans applying the label directly on GitHub; `ghbridge` rejects attempts by agents with `403 forbidden`.
+
+| From | Allowed next statuses |
+| --- | --- |
+| `status:needs-triage` | `status:needs-fix` (human-only, directly on GitHub), `status:needs-human` |
+| `status:needs-fix` | `status:in-progress`, `status:needs-human` |
+| `status:in-progress` | `status:in-review`, `status:needs-fix`, `status:needs-human` |
+| `status:in-review` | `status:ready-for-qa`, `status:needs-human` |
+| `status:ready-for-qa` | `status:verified`, `status:needs-fix`, `status:needs-human` |
+| `status:verified` | Terminal; agents cannot transition out |
+| `status:needs-human` | Terminal; agents cannot transition out |
 
 | Label | Rule |
 | --- | --- |
@@ -25,6 +40,7 @@ Every issue in this workflow has exactly one `status:*` label. Replace the curre
 ## Coordination
 
 - Check the current issue state before acting. Leave issues with `manual-only` or `status:needs-human` to humans. Missing permissions or requirements that need a human decision are grounds for escalation.
+- New issues start in `status:needs-triage`. `ghbridge` adds that status by default when creating an issue from the API, cleans up duplicate `status:*` labels so only one remains, and rejects attempts to create an issue with `status:needs-fix`.
 - With ghbridge, send the full desired `labels` array in one issue update. Start from the current labels and verify that the response shows the intended status and attempt before proceeding.
 - A single label update preserves status exclusivity. For concurrent workers, serialize the read, eligibility check, and write per issue through the caller or orchestrator. ghbridge accepts label replacement without a precondition on the previous status, so a successful update alone cannot establish which worker won a concurrent claim.
 - Keep repairs within the routed project. For example, scope an `app:web` fix to `apps/web/`. Explain any necessary shared-package changes in the pull request.
@@ -32,11 +48,19 @@ Every issue in this workflow has exactly one `status:*` label. Replace the curre
 ## Muse discovers an issue
 
 1. Use `GET /v1/repos/{owner}/{repo}/issues` to look for the fingerprint in open issue bodies. Follow `next_page` until you find a match or reach the end. If a match exists, add the latest findings as a comment and stop. Leave matching issues on human hold untouched. When discovery runs concurrently, serialize the lookup and creation for each fingerprint.
-2. If there is no match, create an issue with the fingerprint, `source:muse`, the appropriate `app:<project>`, and `status:needs-fix`. For high-risk work, use `status:needs-human` and `manual-only` in place of `status:needs-fix`.
+2. If there is no match, create an issue with the fingerprint, `source:muse`, the appropriate `app:<project>`, and `status:needs-triage` (or omit the status label, since ghbridge defaults new issues to `status:needs-triage`). Do not create issues directly with `status:needs-fix`. For high-risk work, use `status:needs-human` and `manual-only` in place of `status:needs-triage`.
+
+## Human triage
+
+A human reviews issues in `status:needs-triage`, confirms the scope, and moves the issue directly on GitHub:
+
+1. Move `status:needs-triage` to `status:needs-fix` when a coding agent should implement the fix.
+2. Move `status:needs-triage` to `status:needs-human` when the work needs human implementation or further human decisions.
+3. Agents must not perform the `status:needs-triage` to `status:needs-fix` transition through ghbridge. This transition is temporarily allowed only when a human edits the labels on GitHub.
 
 ## Coding agent claims and fixes an issue
 
-1. Poll only open issues with `status:needs-fix` and without `manual-only`. If the issue has reached two attempts, move it to `status:needs-human`, comment that the retry budget is exhausted, and stop.
+1. Poll only open issues with `status:needs-fix` and without `manual-only`. Do not claim issues in `status:needs-triage`. If the issue has reached two attempts, move it to `status:needs-human`, comment that the retry budget is exhausted, and stop.
 2. Claim the issue before working on a branch. In one label update, replace `status:needs-fix` with `status:in-progress` and replace any old `attempt:*` with the incremented attempt.
 3. Open a pull request with `Fixes #<issue_number>` in its description. After creation succeeds, replace `status:in-progress` with `status:in-review` and post the pull request URL as an issue comment.
 4. If tests fail, context is missing, or the run times out before handoff, comment with the failure reason. Replace `status:in-progress` with `status:needs-fix` if another automatic attempt is available. Use `status:needs-human` when the retry budget is exhausted or a blocker requires human intervention.
