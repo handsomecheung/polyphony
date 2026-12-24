@@ -41,6 +41,7 @@ type fixture struct {
 	calls          []upstreamCall
 	issue          map[string]any
 	pull           map[string]any
+	labels         map[string]bool
 	upstream       func(*http.Request, map[string]any) (*http.Response, error)
 	tokenRejection int
 	audit          bytes.Buffer
@@ -79,11 +80,30 @@ func newFixture(t *testing.T) *fixture {
 			"head": map[string]any{"ref": "topic/foo", "repo": map[string]any{"id": 123}},
 			"base": map[string]any{"ref": "main"},
 		},
+		labels: make(map[string]bool),
 	}
 	f.upstream = func(r *http.Request, body map[string]any) (*http.Response, error) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, testUpstream+"/labels/") {
+			name := strings.TrimPrefix(r.URL.Path, testUpstream+"/labels/")
+			if f.labels[name] {
+				return response(200, map[string]any{"name": name}), nil
+			}
+			return response(404, map[string]string{"message": "Not Found"}), nil
+		}
+		if r.Method == http.MethodPost && r.URL.Path == testUpstream+"/labels" {
+			name, _ := body["name"].(string)
+			if name == "" {
+				t.Fatal("label creation is missing a name")
+			}
+			f.labels[name] = true
+			return response(201, body), nil
+		}
 		switch r.URL.Path {
 		case testUpstream + "/issues":
 			f.issue["title"] = body["title"]
+			if labels, ok := body["labels"]; ok {
+				f.issue["labels"] = labels
+			}
 			return response(201, f.issue), nil
 		case testUpstream + "/issues/7":
 			if r.Method == http.MethodPatch {
@@ -203,7 +223,16 @@ func TestCreateIssueResendsAndReusesInstallationToken(t *testing.T) {
 			t.Fatalf("expected nullable state_reason: %v", body)
 		}
 	}
-	if len(f.calls) != 3 {
+	tokenCalls, issueWrites := 0, 0
+	for _, call := range f.calls {
+		switch {
+		case call.path == "/app/installations/456/access_tokens":
+			tokenCalls++
+		case call.method == http.MethodPost && call.path == testUpstream+"/issues":
+			issueWrites++
+		}
+	}
+	if tokenCalls != 1 || issueWrites != 2 {
 		t.Fatalf("expected one token request and two issue writes, got %v", f.calls)
 	}
 }
@@ -242,9 +271,9 @@ func TestIssueLabels(t *testing.T) {
 		status                int
 		labels                []any
 	}{
-		{"POST", testIssuePath, `{"title":"Label example","labels":["bug","help wanted"]}`, 201, []any{"bug", "help wanted", "status:needs-triage"}},
-		{"PATCH", testIssuePath + "/7", `{"labels":["enhancement"]}`, 200, []any{"enhancement"}},
-		{"PATCH", testIssuePath + "/7", `{"title":"New title"}`, 200, []any{"enhancement"}},
+		{"POST", testIssuePath, `{"title":"Label example","labels":["source:muse","app:web"]}`, 201, []any{"source:muse", "app:web", "status:needs-triage"}},
+		{"PATCH", testIssuePath + "/7", `{"labels":["manual-only"]}`, 200, []any{"manual-only"}},
+		{"PATCH", testIssuePath + "/7", `{"title":"New title"}`, 200, []any{"manual-only"}},
 		{"PATCH", testIssuePath + "/7", `{"labels":[]}`, 200, []any{}},
 	} {
 		body := checkResponse(t, f.send(check.method, check.path, check.payload, testAgent), check.status)
@@ -273,8 +302,8 @@ func TestCreateIssueDefaultStatusAndNeedsFixRejection(t *testing.T) {
 		labels  []any
 	}{
 		{`{"title":"No labels"}`, []any{"status:needs-triage"}},
-		{`{"title":"Bug","labels":["bug"]}`, []any{"bug", "status:needs-triage"}},
-		{`{"title":"Explicit","labels":["status:needs-triage","bug"]}`, []any{"status:needs-triage", "bug"}},
+		{`{"title":"Bug","labels":["source:muse"]}`, []any{"source:muse", "status:needs-triage"}},
+		{`{"title":"Explicit","labels":["status:needs-triage","source:muse"]}`, []any{"status:needs-triage", "source:muse"}},
 		{`{"title":"Manual","labels":["status:needs-human","manual-only"]}`, []any{"status:needs-human", "manual-only"}},
 	} {
 		body := checkResponse(t, f.send("POST", testIssuePath, check.payload, testAgent), 201)
@@ -285,22 +314,83 @@ func TestCreateIssueDefaultStatusAndNeedsFixRejection(t *testing.T) {
 
 	callsBefore := len(f.calls)
 	for _, payload := range []string{
-		`{"title":"Skip triage","labels":["bug","status:needs-fix"]}`,
+		`{"title":"Skip triage","labels":["source:muse","status:needs-fix"]}`,
 		`{"title":"Two statuses","labels":["status:needs-triage","status:needs-human"]}`,
 		`{"title":"Invalid initial","labels":["status:in-progress"]}`,
 		`{"title":"Unknown status","labels":["status:unknown"]}`,
+		`{"title":"Undefined label","labels":["bug"]}`,
 	} {
 		w := f.send("POST", testIssuePath, payload, testAgent)
 		body := checkResponse(t, w, 422)
-		if payload == `{"title":"Skip triage","labels":["bug","status:needs-fix"]}` {
+		if payload == `{"title":"Skip triage","labels":["source:muse","status:needs-fix"]}` {
 			message, _ := body["message"].(string)
 			if body["code"] != "invalid_request" || !strings.Contains(message, "status:needs-triage") {
 				t.Fatalf("expected a status:needs-triage hint: %v", body)
 			}
 		}
+		if payload == `{"title":"Undefined label","labels":["bug"]}` {
+			message, _ := body["message"].(string)
+			if body["code"] != "invalid_request" || !strings.Contains(message, "issue label workflow") {
+				t.Fatalf("expected a workflow label hint: %v", body)
+			}
+		}
 	}
 	if len(f.calls) != callsBefore {
 		t.Fatalf("rejected issue creation reached GitHub: %v", f.calls[callsBefore:])
+	}
+}
+
+func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
+	f := newFixture(t)
+	created := checkResponse(t, f.send("POST", testIssuePath,
+		`{"title":"Labels","labels":["source:muse","status:needs-triage","app:web","attempt:1"]}`, testAgent), 201)
+	wantLabels := []any{"source:muse", "status:needs-triage", "app:web", "attempt:1"}
+	if !reflect.DeepEqual(created["labels"], wantLabels) {
+		t.Fatalf("unexpected created issue labels: %v", created["labels"])
+	}
+	createdLabels := make(map[string]bool)
+	for _, call := range f.calls {
+		if call.method == http.MethodPost && call.path == testUpstream+"/labels" {
+			name, _ := call.body["name"].(string)
+			createdLabels[name] = true
+			if color, _ := call.body["color"].(string); len(color) != 6 {
+				t.Fatalf("label %q has invalid color: %v", name, call.body)
+			}
+			if description, _ := call.body["description"].(string); description == "" {
+				t.Fatalf("label %q is missing a description: %v", name, call.body)
+			}
+		}
+	}
+	for _, label := range []string{"source:muse", "status:needs-triage", "app:web", "attempt:1"} {
+		if !createdLabels[label] {
+			t.Fatalf("missing label creation for %q: %v", label, f.calls)
+		}
+	}
+
+	f.calls = nil
+	checkResponse(t, f.send("POST", testIssuePath,
+		`{"title":"Existing labels","labels":["source:muse","status:needs-triage","app:web","attempt:1"]}`, testAgent), 201)
+	for _, call := range f.calls {
+		if call.method == http.MethodPost && call.path == testUpstream+"/labels" {
+			t.Fatalf("existing labels were recreated: %v", call)
+		}
+	}
+
+	f.calls = nil
+	updated := checkResponse(t, f.send("PATCH", testIssuePath+"/7",
+		`{"labels":["source:muse","status:needs-human","manual-only"]}`, testAgent), 200)
+	if !reflect.DeepEqual(updated["labels"], []any{"source:muse", "status:needs-human", "manual-only"}) {
+		t.Fatalf("unexpected updated issue labels: %v", updated["labels"])
+	}
+	createdDuringUpdate := make(map[string]bool)
+	for _, call := range f.calls {
+		if call.method == http.MethodPost && call.path == testUpstream+"/labels" {
+			name, _ := call.body["name"].(string)
+			createdDuringUpdate[name] = true
+		}
+	}
+	if !createdDuringUpdate["status:needs-human"] || !createdDuringUpdate["manual-only"] || createdDuringUpdate["source:muse"] {
+		t.Fatalf("unexpected labels created during update: %v", createdDuringUpdate)
 	}
 }
 
@@ -341,12 +431,12 @@ func TestStatusTransitions(t *testing.T) {
 		{statusNeedsHuman, statusInProgress, 422},
 	}
 	for _, check := range cases {
-		f.issue["labels"] = []any{check.from, "bug"}
+		f.issue["labels"] = []any{check.from, labelSourceMuse}
 		f.calls = nil
-		payload := fmt.Sprintf(`{"labels":["bug","%s"]}`, check.to)
+		payload := fmt.Sprintf(`{"labels":["%s","%s"]}`, labelSourceMuse, check.to)
 		body := checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), check.status)
 		if check.status == 200 {
-			if !reflect.DeepEqual(body["labels"], []any{"bug", check.to}) {
+			if !reflect.DeepEqual(body["labels"], []any{labelSourceMuse, check.to}) {
 				t.Fatalf("%s -> %s: unexpected labels %v", check.from, check.to, body["labels"])
 			}
 		} else {
@@ -361,16 +451,16 @@ func TestStatusTransitions(t *testing.T) {
 		}
 	}
 
-	f.issue["labels"] = []any{"status:needs-fix", "bug"}
+	f.issue["labels"] = []any{"status:needs-fix", labelSourceMuse}
 	f.calls = nil
 	body := checkResponse(t, f.send("PATCH", testIssuePath+"/7",
-		`{"labels":["status:in-progress","bug","status:in-progress"]}`, testAgent), 200)
-	if !reflect.DeepEqual(body["labels"], []any{"status:in-progress", "bug"}) {
+		`{"labels":["status:in-progress","source:muse","status:in-progress"]}`, testAgent), 200)
+	if !reflect.DeepEqual(body["labels"], []any{"status:in-progress", labelSourceMuse}) {
 		t.Fatalf("duplicate status label was not cleaned up: %v", body["labels"])
 	}
 	for _, payload := range []string{
-		`{"labels":["bug","status:in-progress","status:in-review"]}`,
-		`{"labels":["bug","status:future"]}`,
+		`{"labels":["source:muse","status:in-progress","status:in-review"]}`,
+		`{"labels":["source:muse","status:future"]}`,
 	} {
 		f.calls = nil
 		checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), 422)
@@ -535,6 +625,8 @@ func TestRejectUnauthenticatedAndInvalidRequests(t *testing.T) {
 		{"PATCH", testIssuePath + "/7", `{"labels":[null]}`},
 		{"PATCH", testIssuePath + "/7", `{"labels":[" "]}`},
 		{"PATCH", testIssuePath + "/7", `{"labels":[123]}`},
+		{"POST", testIssuePath, `{"title":"Undefined label","labels":["bug"]}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":["bug"]}`},
 		{"POST", testPullPath, `{"title":"PR","head":"topic","base":"main","labels":["bug"]}`},
 		{"GET", testIssuePath + "?page=0", ""},
 		{"GET", testIssuePath + "?per_page=101", ""},
@@ -584,11 +676,15 @@ func TestInstallationTokenRejectionReportsGitHubStatus(t *testing.T) {
 
 func TestAmbiguousWriteDoesNotRetry(t *testing.T) {
 	f := newFixture(t)
-	f.upstream = func(*http.Request, map[string]any) (*http.Response, error) {
+	f.labels[statusNeedsTriage] = true
+	f.upstream = func(r *http.Request, _ map[string]any) (*http.Response, error) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, testUpstream+"/labels/") {
+			return response(200, map[string]any{"name": statusNeedsTriage}), nil
+		}
 		return nil, errors.New("connection dropped")
 	}
 	body := checkResponse(t, f.send("POST", testIssuePath, `{"title":"May have been written"}`, testAgent), 503)
-	if body["code"] != "outcome_unknown" || len(f.calls) != 2 {
+	if body["code"] != "outcome_unknown" || len(f.calls) != 3 {
 		t.Fatalf("unexpected error or calls: %v, %v", body, f.calls)
 	}
 }

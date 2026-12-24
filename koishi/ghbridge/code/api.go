@@ -215,6 +215,16 @@ func (a *api) execute(r *http.Request, agentID, repo, operation string, number i
 	case createComment:
 		return a.github.createComment(r.Context(), repo, spec, number, payload)
 	default:
+		if operation == updateIssue {
+			if labels, ok := payload["labels"].([]string); ok {
+				if _, problem := statusLabel(labels); problem != nil {
+					return nil, problem
+				}
+				if problem := validateWorkflowLabels(labels); problem != nil {
+					return nil, problem
+				}
+			}
+		}
 		lock := &a.locks[(maphash.String(a.lockSeed, repo)+uint64(number))%uint64(len(a.locks))]
 		lock.Lock()
 		defer lock.Unlock()

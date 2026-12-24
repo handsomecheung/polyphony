@@ -262,10 +262,74 @@ func (resource gitHubResource) result(repo string, pull, write bool) (map[string
 	return result, nil
 }
 
+func (g *gitHub) ensureLabels(ctx context.Context, repo, token string, labels []string) *bridgeError {
+	seen := make(map[string]bool, len(labels))
+	for _, name := range labels {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		exists, problem := g.labelExists(ctx, repo, token, name)
+		if problem != nil {
+			return problem
+		}
+		if exists {
+			continue
+		}
+		definition, ok := workflowLabelDefinition(name)
+		if !ok {
+			return invalidStatus("body.labels", "unknown_workflow_label",
+				fmt.Sprintf("Label %q is not defined in the issue label workflow.", name))
+		}
+		payload := map[string]any{"name": name, "color": definition.Color, "description": definition.Description}
+		var created gitHubLabel
+		resp, problem := g.call(ctx, http.MethodPost, "/repos/"+repo+"/labels", token, http.StatusCreated, payload, &created, true)
+		if problem != nil {
+			return problem
+		}
+		if resp.status == http.StatusCreated {
+			continue
+		}
+		if resp.status == http.StatusUnprocessableEntity {
+			exists, verifyProblem := g.labelExists(ctx, repo, token, name)
+			if verifyProblem != nil {
+				return verifyProblem
+			}
+			if exists {
+				continue
+			}
+		}
+		return g.rejected(resp.status, token, false)
+	}
+	return nil
+}
+
+func (g *gitHub) labelExists(ctx context.Context, repo, token, name string) (bool, *bridgeError) {
+	path := "/repos/" + repo + "/labels/" + url.PathEscape(name)
+	var label gitHubLabel
+	resp, problem := g.call(ctx, http.MethodGet, path, token, http.StatusOK, nil, &label, false)
+	if problem != nil {
+		return false, problem
+	}
+	switch resp.status {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	default:
+		return false, g.rejected(resp.status, token, false)
+	}
+}
+
 func (g *gitHub) createIssue(ctx context.Context, repo string, spec repository, payload map[string]any) (map[string]any, *bridgeError) {
 	token, problem := g.token(ctx, spec, "issues", "write")
 	if problem != nil {
 		return nil, problem
+	}
+	if labels, ok := payload["labels"].([]string); ok {
+		if problem := g.ensureLabels(ctx, repo, token, labels); problem != nil {
+			return nil, problem
+		}
 	}
 	var issue gitHubResource
 	resp, problem := g.call(ctx, http.MethodPost, "/repos/"+repo+"/issues", token, http.StatusCreated, payload, &issue, true)
@@ -358,6 +422,9 @@ func (g *gitHub) changeIssue(ctx context.Context, repo string, spec repository, 
 			return nil, problem
 		}
 		payload["labels"] = validated
+		if problem := g.ensureLabels(ctx, repo, token, validated); problem != nil {
+			return nil, problem
+		}
 	}
 
 	var updated gitHubResource

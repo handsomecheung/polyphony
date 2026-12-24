@@ -93,6 +93,9 @@ func prepareCreateIssue(payload map[string]any) *bridgeError {
 	if problem != nil {
 		return problem
 	}
+	if problem := validateWorkflowLabels(labels); problem != nil {
+		return problem
+	}
 	if status == statusNeedsFix {
 		return invalidStatus("body.labels", "status_needs_fix_not_allowed",
 			"New issues must start in status:needs-triage, not status:needs-fix. "+

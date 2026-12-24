@@ -937,7 +937,7 @@
               "minLength": 1
             },
             "title": "Labels",
-            "description": "Label names to apply to the new issue. New issues default to status:needs-triage when no status:* label is supplied; status:needs-fix is rejected on creation. Conflicting status:* labels are rejected."
+            "description": "Label names to apply to the new issue. Only workflow-defined labels are accepted; undefined labels return 422 before any GitHub request, and missing workflow labels are created automatically. New issues default to status:needs-triage when no status:* label is supplied; status:needs-fix is rejected on creation. Conflicting status:* labels are rejected."
           }
         },
         "additionalProperties": false,
@@ -1043,7 +1043,7 @@
               "minLength": 1
             },
             "title": "Labels",
-            "description": "Replacement label names. Omit to keep the current labels, or send an empty array to clear them. status:* changes must follow the allowed transitions; status:needs-triage to status:needs-fix is reserved for humans on GitHub."
+            "description": "Replacement label names. Omit to keep the current labels, or send an empty array to clear them. Only workflow-defined labels are accepted; undefined labels return 422 before any GitHub request, and missing workflow labels are created automatically. status:* changes must follow the allowed transitions; status:needs-triage to status:needs-fix is reserved for humans on GitHub."
           }
         },
         "additionalProperties": false,

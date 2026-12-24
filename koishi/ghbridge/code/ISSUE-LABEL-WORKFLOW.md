@@ -37,6 +37,8 @@ Agents must use one of these transitions. `ghbridge` rejects other status change
 | `attempt:1`, `attempt:2` | Count coding-agent claims. No attempt label means zero attempts. Keep only the current attempt label and increment it at claim time. Allow at most two automated attempts. |
 | `manual-only` | Mark high-risk work, including authentication, database, and billing changes. Keep the label and leave the work to a human. |
 
+Only labels defined in this workflow are accepted when creating or updating issues: the seven `status:*` labels, `source:muse`, `app:<project>` with a lowercase project slug, `attempt:1`, `attempt:2`, and `manual-only`. `ghbridge` rejects any other label with `422 invalid_request` before making a GitHub request. If one of these defined labels does not exist in the repository yet, `ghbridge` creates it automatically with the matching workflow color and description before creating or updating the issue.
+
 ## Coordination
 
 - Check the current issue state before acting. Leave issues with `manual-only` or `status:needs-human` to humans. Missing permissions or requirements that need a human decision are grounds for escalation.
