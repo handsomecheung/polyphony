@@ -37,6 +37,12 @@ spec:
               value: "7"
             - name: ARONDO_FILE_SHOW_HIDDEN_DEFAULT
               value: "true"
+            - name: TYPESAFE_API_KEY
+              value: "{{ tacet://org/Default/DevOps/Koishi/llm.api-keys/jev }}"
+            - name: GOOGLE_GENERATIVE_AI_API_KEY
+              value: "{{ tacet://org/Default/DevOps/Koishi/llm.api-keys/gemini-litellm }}"
+            - name: GOOGLE_TTS_API_KEY
+              value: "{{ tacet://org/Default/DevOps/Koishi/llm.api-keys/google-tts }}"
           ports:
             - name: default
               containerPort: 3250
