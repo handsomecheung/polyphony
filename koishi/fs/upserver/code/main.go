@@ -1,0 +1,340 @@
+package main
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	defaultPublicAddr = ":80"
+	defaultUploadDir  = "/files"
+)
+
+//go:embed templates/upload.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+var pageTemplate = template.Must(template.ParseFS(templateFS, "templates/upload.html"))
+
+type config struct {
+	publicAddr     string
+	uploadDir      string
+	showURL        bool
+	rootURL        string
+	allowedSubdirs []string
+	allowedRoot    bool
+}
+
+type uploadPageData struct {
+	AllowedSubdirs []string
+	AllowedRoot    bool
+}
+
+type uploadResponse struct {
+	Status string   `json:"status"`
+	Files  []string `json:"files"`
+	URLs   []string `json:"urls,omitempty"`
+}
+
+type errorResponse struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
+func envOrDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func loadConfig() config {
+	cfg := config{
+		publicAddr:  envOrDefault("UPSERVER_PUBLIC_ADDR", defaultPublicAddr),
+		uploadDir:   envOrDefault("UPSERVER_UPLOAD_DIR", defaultUploadDir),
+		showURL:     strings.ToLower(os.Getenv("SHOW_URL")) == "true",
+		rootURL:     os.Getenv("ROOT_URL"),
+		allowedRoot: strings.ToLower(os.Getenv("UPSERVER_ALLOWED_ROOT")) != "false",
+	}
+
+	rawAllowed := os.Getenv("UPSERVER_ALLOWED_SUBDIRS")
+	if strings.TrimSpace(rawAllowed) != "" {
+		for _, value := range strings.Split(rawAllowed, ",") {
+			trimmed := strings.TrimSpace(value)
+			if trimmed == "" {
+				continue
+			}
+			cfg.allowedSubdirs = append(cfg.allowedSubdirs, strings.Trim(trimmed, "/"))
+		}
+	}
+
+	return cfg
+}
+
+func main() {
+	cfg := loadConfig()
+
+	if err := os.MkdirAll(cfg.uploadDir, 0o755); err != nil {
+		log.Fatalf("create upload directory %q: %v", cfg.uploadDir, err)
+	}
+
+	staticRoot, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		log.Fatalf("prepare static assets: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ok", handleOK)
+	mux.HandleFunc("GET /static/", serveStatic(staticRoot))
+	mux.HandleFunc("GET /{$}", handleUploadPage(cfg))
+	mux.HandleFunc("POST /{$}", handleUpload(cfg))
+
+	log.Printf("serving uploads on %s from %s", cfg.publicAddr, cfg.uploadDir)
+	log.Fatal(http.ListenAndServe(cfg.publicAddr, mux))
+}
+
+func handleOK(w http.ResponseWriter, _ *http.Request) {
+	_, _ = w.Write([]byte("OK"))
+}
+
+func serveStatic(staticRoot fs.FS) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/static/")
+		if name == "" || !fs.ValidPath(name) {
+			http.NotFound(w, r)
+			return
+		}
+
+		data, err := fs.ReadFile(staticRoot, name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+
+		http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
+	}
+}
+
+func renderUploadPage(w http.ResponseWriter, r *http.Request, data uploadPageData) {
+	var body bytes.Buffer
+	if err := pageTemplate.Execute(&body, data); err != nil {
+		log.Printf("render upload page: %v", err)
+		http.Error(w, "unable to render upload page", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(body.Bytes())
+}
+
+func handleUploadPage(cfg config) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		renderUploadPage(w, r, uploadPageData{
+			AllowedSubdirs: cfg.allowedSubdirs,
+			AllowedRoot:    cfg.allowedRoot,
+		})
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		log.Printf("write json response: %v", err)
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, errorResponse{Status: "failed", Message: message})
+}
+
+func validateSubdir(cfg config, subdir string) (int, string) {
+	if subdir != "" {
+		for _, segment := range strings.Split(subdir, "/") {
+			if segment == ".." {
+				return http.StatusBadRequest, "Invalid subdir"
+			}
+		}
+	}
+
+	if subdir == "" && !cfg.allowedRoot {
+		return http.StatusForbidden, "Uploading to root is not allowed"
+	}
+
+	if len(cfg.allowedSubdirs) > 0 {
+		allowed := false
+		for _, candidate := range cfg.allowedSubdirs {
+			if candidate == subdir {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return http.StatusForbidden, "Subdir not allowed"
+		}
+	}
+
+	return 0, ""
+}
+
+func resolveTargetDir(uploadDir, subdir string) (string, error) {
+	targetDir := uploadDir
+	if subdir != "" {
+		targetDir = filepath.Join(uploadDir, filepath.FromSlash(subdir))
+	}
+
+	relative, err := filepath.Rel(uploadDir, targetDir)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", errors.New("subdir must stay inside the upload directory")
+	}
+	return targetDir, nil
+}
+
+// secureFilename mirrors the subset of Werkzeug's secure_filename behavior used
+// by the original uploader: keep ASCII letters, digits, '.', '_' and '-', join
+// whitespace runs with '_', and strip leading/trailing dots and underscores.
+func secureFilename(filename string) string {
+	filename = strings.ReplaceAll(filename, "/", " ")
+	joined := strings.Join(strings.Fields(filename), "_")
+
+	var b strings.Builder
+	for _, r := range joined {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
+			b.WriteRune(r)
+		}
+	}
+
+	return strings.Trim(b.String(), "._")
+}
+
+func saveFile(targetDir, filename string, src io.Reader) error {
+	file, err := os.Create(filepath.Join(targetDir, filename))
+	if err != nil {
+		return err
+	}
+
+	_, copyErr := io.Copy(file, src)
+	closeErr := file.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+func relativePath(subdir, filename string) string {
+	if subdir == "" {
+		return filename
+	}
+	return subdir + "/" + filename
+}
+
+func handleUpload(cfg config) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		reader, err := r.MultipartReader()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "No file part")
+			return
+		}
+
+		subdir := strings.Trim(r.URL.Query().Get("subdir"), "/")
+		savedFiles := make([]string, 0)
+		hasFilePart := false
+		validated := false
+		targetDir := ""
+
+		for {
+			part, err := reader.NextPart()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				log.Printf("read multipart upload: %v", err)
+				writeError(w, http.StatusInternalServerError, "Can't upload files")
+				return
+			}
+
+			if part.FormName() != "file" {
+				_, _ = io.Copy(io.Discard, part)
+				_ = part.Close()
+				continue
+			}
+
+			hasFilePart = true
+			if !validated {
+				if status, message := validateSubdir(cfg, subdir); status != 0 {
+					_ = part.Close()
+					writeError(w, status, message)
+					return
+				}
+
+				targetDir, err = resolveTargetDir(cfg.uploadDir, subdir)
+				if err != nil {
+					_ = part.Close()
+					writeError(w, http.StatusBadRequest, "Invalid subdir")
+					return
+				}
+
+				if err := os.MkdirAll(targetDir, 0o755); err != nil {
+					log.Printf("create upload target %q: %v", targetDir, err)
+					_ = part.Close()
+					writeError(w, http.StatusInternalServerError, "Can't upload files")
+					return
+				}
+				validated = true
+			}
+
+			filename := part.FileName()
+			if filename != "" {
+				safeName := secureFilename(filename)
+				if safeName != "" {
+					relative := relativePath(subdir, safeName)
+					log.Printf("Uploading file: %s", relative)
+					if err := saveFile(targetDir, safeName, part); err != nil {
+						log.Printf("save uploaded file %q: %v", relative, err)
+						_ = part.Close()
+						writeError(w, http.StatusInternalServerError, "Can't upload files")
+						return
+					}
+					savedFiles = append(savedFiles, relative)
+				}
+			}
+			_ = part.Close()
+		}
+
+		if !hasFilePart {
+			writeError(w, http.StatusBadRequest, "No file part")
+			return
+		}
+
+		response := uploadResponse{
+			Status: "success",
+			Files:  savedFiles,
+		}
+		if cfg.showURL && len(savedFiles) > 0 {
+			baseURL := cfg.rootURL
+			if baseURL != "" && !strings.HasSuffix(baseURL, "/") {
+				baseURL += "/"
+			}
+			response.URLs = make([]string, 0, len(savedFiles))
+			for _, file := range savedFiles {
+				response.URLs = append(response.URLs, baseURL+file)
+			}
+		}
+
+		writeJSON(w, http.StatusOK, response)
+	}
+}

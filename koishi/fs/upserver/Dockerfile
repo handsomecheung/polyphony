@@ -1,9 +1,11 @@
-FROM python:slim
+FROM golang:1.24-bookworm AS build
 
-ADD code/requirements.txt /tmp/requirements.txt
-RUN pip install -r /tmp/requirements.txt
+WORKDIR /src
+COPY code/go.mod code/main.go ./
+COPY code/templates ./templates
+COPY code/static ./static
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /upserver-server .
 
-ADD code /code
-
-WORKDIR /code
-ENTRYPOINT ["python3", "-u", "main.py"]
+FROM scratch
+COPY --from=build /upserver-server /upserver-server
+ENTRYPOINT ["/upserver-server"]

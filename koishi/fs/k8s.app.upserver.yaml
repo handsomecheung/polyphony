@@ -1,53 +1,34 @@
 ---
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: sablierfsupserver
-  namespace: default
-spec:
-  plugin:
-    sablier:
-      sablierUrl: "http://sablier.sablier"
-      group: "fsupserver"
-      sessionDuration: "30m"
-      dynamic:
-        theme: "ghost"
-        showDetails: true
-
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: fs-upserver
   namespace: default
   labels:
-    app: fs-upserver
-    sablier.enable: "true"
-    sablier.group: "fsupserver"
+    app.kubernetes.io/name: fs-upserver
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
-      app: fs-upserver
+      app.kubernetes.io/name: fs-upserver
   template:
     metadata:
       labels:
-        app: fs-upserver
+        app.kubernetes.io/name: fs-upserver
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: nur
       volumes:
-        - name: files
-          hostPath:
-            path: /mnt/coder-sharepoint/upserver
-            type: DirectoryOrCreate
+        - name: juicefs-files
+          persistentVolumeClaim:
+            claimName: juicefs-files
       containers:
         - name: app
           image: cloudpublic/default/fs-upserver:latest
           imagePullPolicy: Always
           volumeMounts:
-            - name: files
+            - name: juicefs-files
+              subPath: warehouse/upserver/default
               mountPath: /files
+              mountPropagation: HostToContainer
           ports:
             - name: default
               containerPort: 80
@@ -75,16 +56,16 @@ metadata:
   name: fs-upserver
   namespace: default
   labels:
-    app: fs-upserver
+    app.kubernetes.io/name: fs-upserver
 spec:
   type: ClusterIP
+  selector:
+    app.kubernetes.io/name: fs-upserver
   ports:
     - name: default
       port: 80
       protocol: TCP
       targetPort: default
-  selector:
-    app: fs-upserver
 
 ---
 # Sets the maximum request body to 2G
@@ -102,20 +83,20 @@ apiVersion: v1
 kind: Secret
 type: Opaque
 metadata:
-  name: fsbasicauth
+  name: upserverbasicauth
   namespace: default
 data:
-  auth: {{ tacet://org/Default/DevOps/Koishi/fileserver.basicauth/password }}
+  auth: "{{ tacet://org/Default/DevOps/Koishi/upserver.basicauth/auth }}"
 
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: fsbasicauth
+  name: upserverbasicauth
   namespace: default
 spec:
   basicAuth:
-    secret: fsbasicauth
+    secret: upserverbasicauth
 
 ---
 apiVersion: networking.k8s.io/v1
@@ -125,16 +106,16 @@ metadata:
   namespace: default
   annotations:
     cert-manager.io/cluster-issuer: cluster-letsencrypt-dns-cloudflare
-    traefik.ingress.kubernetes.io/router.middlewares: middleware-antimitm@kubernetescrd,default-fsbasicauth@kubernetescrd,default-sablierfsupserver@kubernetescrd,default-fsupserversizelimit@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: middleware-antimitm@kubernetescrd,default-upserverbasicauth@kubernetescrd,default-fsupserversizelimit@kubernetescrd
     gethomepage.dev/enabled: "true"
     gethomepage.dev/group: Network
     gethomepage.dev/name: fs-upserver
-    gethomepage.dev/href: https://p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}/
+    gethomepage.dev/href: "https://p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}/"
     gethomepage.dev/weight: "5"
 spec:
   ingressClassName: traefik
   rules:
-    - host: p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}
+    - host: "p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}"
       http:
         paths:
           - path: /
@@ -146,5 +127,5 @@ spec:
                   name: default
   tls:
     - hosts:
-        - p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}
+        - "p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}"
       secretName: p-domainx

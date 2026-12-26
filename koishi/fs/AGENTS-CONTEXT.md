@@ -1,0 +1,92 @@
+# fs — Agent Context
+
+Component-specific guidance for agents working in `koishi/fs`. Read the
+[root project context](../../AGENTS-CONTEXT.md) and [README.md](README.md) first.
+
+## Scope
+
+The folder contains two Go applications and their Kubernetes definitions:
+
+- `upserver/` — Go upload server (`code/main.go`, `code/go.mod`, embedded
+  `code/templates/upload.html` and `code/static/default.css`, scratch Dockerfile).
+- `downserver/` — Go static file server (`main.go`, scratch Dockerfile).
+- `k8s.app.*.yaml` — manifests for five workloads (`fs-upserver`,
+  `fs-upserver-cksns`, `fs-downserver`, `fs-downserver-cksns`,
+  `fs-downserver-private`).
+- `deploy.sh`, `upserver/build.sh`, `downserver/build.sh` — deployment and build
+  helpers.
+
+## Rules
+
+- Do not modify code or manifests unless explicitly asked; explain proposed
+  changes and their trade-offs first.
+- Shell scripts use `#!/usr/bin/env bash`. Keep code comments in English.
+- Never hardcode domains, credentials, or secrets in manifests. Use existing
+  `{{ tacet://... }}` references and the `upserverbasicauth` Secret pattern.
+- Do not change the `hostPath` mounts or `DOWNSERVER_DIR_ROOT` values casually:
+  they define what is exposed publicly. In particular `fs-downserver` roots at
+  `/data/default` (only the default upload directory), while
+  `fs-downserver-cksns` roots at `/data`, exposing `/cksns` as the top-level
+  directory.
+- `fs-downserver-cksns` and `fs-upserver-cksns` intentionally share the host
+  path `/mnt/runtime-data-app/commondata/downserver/cksns`. If you move one,
+  move the other and update `ROOT_URL` (`.../cksns`) in
+  `k8s.app.upserver.cksns.yaml` to match.
+- Upload restrictions in `fs-upserver-cksns` (`UPSERVER_ALLOWED_ROOT=false`,
+  `UPSERVER_ALLOWED_SUBDIRS=pawwriting,forma`) are intentional; do not widen
+  them without a request. If upload subdirectories change, keep the dropdown
+  allowlist and the downserver exposure consistent.
+- Keep the health endpoints intact: `/ok` for upserver probes and `/ping` for
+  downserver probes.
+
+## upserver implementation notes
+
+- Both applications are plain Go standard-library binaries; do not add
+  third-party dependencies without a reason.
+- Templates and static assets are compiled into `upserver` with `go:embed`.
+  Changing `templates/upload.html` or `static/*` requires rebuilding the image.
+- Uploads are streamed through `multipart.Reader` directly to disk; avoid
+  `ParseMultipartForm` (memory/temp-file usage breaks under the scratch image
+  and large uploads).
+- Keep the upload validation semantics: `..` segments rejected, root and
+  subdirectory allowlists enforced, filenames sanitized before writing, and
+  target paths verified to remain inside `UPSERVER_UPLOAD_DIR`.
+- Both Dockerfiles build with `CGO_ENABLED=0` and produce scratch images. Any
+  new runtime files (CA certs, assets) must be copied into the final stage or
+  embedded.
+
+## Deployment behavior
+
+- `fs-upserver` runs one replica backed by the `juicefs-files` PVC
+  (`warehouse/upserver/default` subPath mounted at `/files`).
+- `fs-upserver` is protected by Basic Auth (`upserverbasicauth` middleware) and a
+  2 GB Traefik request body buffer (`fsupserversizelimit`). `fs-upserver-cksns`
+  uses SSO on the main ingress (the `home4p` host bypasses SSO by design).
+- `fs-downserver` and `fs-downserver-private` disable listing;
+  `fs-downserver-cksns` enables it. Do not enable listing on public ingress
+  hosts without explicit approval.
+- The `build.sh` scripts build the image and restart specific deployments; if you
+  add a manifest or deployment, update the relevant `build.sh` restart list and
+  `deploy.sh`.
+
+## Common tasks
+
+```bash
+# Build images and roll out
+./upserver/build.sh
+./downserver/build.sh
+
+# Apply all manifests
+./deploy.sh
+
+# Validate and test locally
+cd upserver/code && go vet ./... && go build .
+cd downserver && go vet main.go && go build main.go
+
+# Run upserver locally
+cd upserver/code
+UPSERVER_PUBLIC_ADDR=127.0.0.1:8080 UPSERVER_UPLOAD_DIR=/tmp/upserver-files go run .
+```
+
+When testing `upserver`, set `UPSERVER_UPLOAD_DIR` to a writable temporary path
+unless you are able to write to `/files`.
