@@ -7,8 +7,10 @@ Component-specific guidance for agents working in `koishi/fs`. Read the
 
 The folder contains two Go applications and their Kubernetes definitions:
 
-- `upserver/` — Go upload server (`code/main.go`, `code/go.mod`, embedded
-  `code/templates/upload.html` and `code/static/default.css`, scratch Dockerfile).
+- `upserver/` — Go upload server (`code/main.go`, `code/main_test.go`,
+  `code/go.mod`, embedded `code/templates/upload.html`,
+  `code/templates/agent_docs.html`, and `code/static/default.css`, scratch
+  Dockerfile).
 - `downserver/` — Go static file server (`main.go`, scratch Dockerfile).
 - `upserver/k8s.app*.yaml` and `downserver/k8s.app*.yaml` — manifests for five
   workloads (`fs-upserver`, `fs-upserver-cksns`, `fs-downserver`,
@@ -44,13 +46,26 @@ The folder contains two Go applications and their Kubernetes definitions:
 - Both applications are plain Go standard-library binaries; do not add
   third-party dependencies without a reason.
 - Templates and static assets are compiled into `upserver` with `go:embed`.
-  Changing `templates/upload.html` or `static/*` requires rebuilding the image.
+  Changing `templates/*.html` or `static/*` requires rebuilding the image.
 - Uploads are streamed through `multipart.Reader` directly to disk; avoid
   `ParseMultipartForm` (memory/temp-file usage breaks under the scratch image
   and large uploads).
 - Keep the upload validation semantics: `..` segments rejected, root and
   subdirectory allowlists enforced, filenames sanitized before writing, and
   target paths verified to remain inside `UPSERVER_UPLOAD_DIR`.
+- `POST /agent/api/v1/files` must stay Bearer-token authenticated with
+  constant-time comparison, accept multiple `file` parts in one request,
+  prefix saved filenames with the UTC `YYYYMMDD-HHMMSS_` datetime, and omit the
+  `urls` field from responses even when `SHOW_URL=true`.
+  `GET /agent/docs` serves HTML documentation for all APIs under `/agent/api/`.
+  `UPSERVER_AGENTUP_ENABLED` (true/false) is required at startup with no
+  default; `UPSERVER_AGENTUP_API_TOKEN` is required non-empty only when enabled
+  is true. Both agent routes are registered only when enabled is true. Only
+  `fs-upserver` enables them; `fs-upserver-cksns` sets enabled=false. The public
+  `Ingress` `fs-upserver-upload-api` routes `/agent/` on `p.<domainx>`, bypasses
+  browser Basic Auth, and relies on the app-level token for API calls, the IP
+  filter, and the size limit. Read the token from Vaultwarden via
+  `{{ tacet://org/Default/DevOps/Koishi/upserver.agent-upload-api/token }}`.
 - Both Dockerfiles build with `CGO_ENABLED=0` and produce scratch images. Any
   new runtime files (CA certs, assets) must be copied into the final stage or
   embedded.
@@ -80,12 +95,12 @@ The folder contains two Go applications and their Kubernetes definitions:
 ./deploy.sh
 
 # Validate and test locally
-cd upserver/code && go vet ./... && go build .
+cd upserver/code && go vet ./... && go test ./... && go build .
 cd downserver && go vet main.go && go build main.go
 
 # Run upserver locally
 cd upserver/code
-UPSERVER_PUBLIC_ADDR=127.0.0.1:8080 UPSERVER_UPLOAD_DIR=/tmp/upserver-files go run .
+UPSERVER_PUBLIC_ADDR=127.0.0.1:8080 UPSERVER_UPLOAD_DIR=/tmp/upserver-files UPSERVER_AGENTUP_ENABLED=false go run .
 ```
 
 When testing `upserver`, set `UPSERVER_UPLOAD_DIR` to a writable temporary path

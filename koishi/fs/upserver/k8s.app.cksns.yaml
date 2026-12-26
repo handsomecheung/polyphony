@@ -36,6 +36,8 @@ spec:
               value: "false"
             - name: UPSERVER_ALLOWED_SUBDIRS
               value: "pawwriting,forma"
+            - name: UPSERVER_AGENTUP_ENABLED
+              value: "false"
           volumeMounts:
             - name: filescksns
               mountPath: /files

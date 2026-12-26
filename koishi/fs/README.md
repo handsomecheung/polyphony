@@ -16,15 +16,18 @@ host path `/mnt/runtime-data-app/commondata/downserver/cksns`).
 fs/
 ├── deploy.sh                    # Runs upserver/ and downserver/ deploy scripts
 ├── upserver/
-│   ├── build.sh                 # Kaniko build + rollout restart of fs-upserver-cksns
+│   ├── build.sh                 # Kaniko build + rollout restart of fs-upserver and fs-upserver-cksns
 │   ├── deploy.sh                # Applies upserver manifests with my-k8s-deploy
 │   ├── Dockerfile               # Go 1.24 build, scratch image
 │   ├── k8s.app.yaml
 │   ├── k8s.app.cksns.yaml
 │   └── code/
 │       ├── main.go              # Go upload server (stdlib only)
+│       ├── main_test.go         # Unit tests for upload server and agent API
 │       ├── go.mod               # Module definition
-│       ├── templates/upload.html
+│       ├── templates/
+│       │   ├── upload.html
+│       │   └── agent_docs.html
 │       └── static/default.css
 └── downserver/
     ├── build.sh                 # Kaniko build + rollout restart of private/cksns
@@ -40,7 +43,7 @@ fs/
 
 | Manifest | Workload | Listens / data | Exposure |
 |---|---|---|---|
-| `upserver/k8s.app.yaml` | `fs-upserver` (1 replica) | PVC `juicefs-files` subPath `warehouse/upserver/default` → `/files` | Ingress `p.<domainx>` with Basic Auth + 2 GB request buffer |
+| `upserver/k8s.app.yaml` | `fs-upserver` (1 replica) | PVC `juicefs-files` subPath `warehouse/upserver/default` → `/files` | Ingress `p.<domainx>` with Basic Auth + 2 GB request buffer; Ingress `fs-upserver-upload-api` exposes `/agent/` (docs and Bearer-token upload API) |
 | `upserver/k8s.app.cksns.yaml` | `fs-upserver-cksns` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/cksns` → `/files` | Ingress `upserver-cksns.<domainx>` (SSO) and `upserver-cksns.home4p.<domainx>` |
 | `downserver/k8s.app.yaml` | `fs-downserver` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/__default__` → `/data/default` | Ingress `downserver.<domainx>` at `/` |
 | `downserver/k8s.app.cksns.yaml` | `fs-downserver-cksns` (1 replica) | same `cksns` hostPath → `/data/cksns`, root `/data` | Ingress `downserver.<domainx>` at `/cksns/` |
@@ -48,9 +51,10 @@ fs/
 
 All workloads are pinned to node `nur` and use the `default` namespace.
 `deploy.sh` applies all five manifests. `upserver/build.sh` builds
-`cloudpublic/default/fs-upserver:latest` and restarts `fs-upserver-cksns`.
-`downserver/build.sh` builds `cloudpublic/default/fs-downserver:latest` and
-restarts `fs-downserver-private` and `fs-downserver-cksns`.
+`cloudpublic/default/fs-upserver:latest` and restarts `fs-upserver` and
+`fs-upserver-cksns`. `downserver/build.sh` builds
+`cloudpublic/default/fs-downserver:latest` and restarts `fs-downserver-private`
+and `fs-downserver-cksns`.
 
 ## upserver
 
@@ -66,10 +70,12 @@ streamed directly to disk.
 |---|---|---|
 | `UPSERVER_PUBLIC_ADDR` | `:80` | Listen address |
 | `UPSERVER_UPLOAD_DIR` | `/files` | Root directory for uploaded files |
-| `SHOW_URL` | `false` | When `true`, include downloadable `urls` in upload responses |
-| `ROOT_URL` | empty | Base URL prepended to relative paths when building `urls` (e.g. `https://downserver.<domainx>/cksns`) |
+| `SHOW_URL` | `false` | When `true`, include downloadable `urls` in `POST /` browser responses (the agent API never includes `urls`) |
+| `ROOT_URL` | empty | Base URL prepended to relative paths when building `urls` for `POST /` browser responses (e.g. `https://downserver.<domainx>/cksns`) |
 | `UPSERVER_ALLOWED_SUBDIRS` | empty | Comma-separated allowlist of upload subdirectories. Empty means no subdir allowlist restriction |
 | `UPSERVER_ALLOWED_ROOT` | `true` | Set to `false` to reject uploads with no subdirectory |
+| `UPSERVER_AGENTUP_ENABLED` | none (required) | `true` or `false`; enables the `/agent/` docs and upload API |
+| `UPSERVER_AGENTUP_API_TOKEN` | none (required when enabled is `true`) | Bearer token for `/agent/api/v1/files` |
 
 ### Routes
 
@@ -78,7 +84,50 @@ streamed directly to disk.
 | `GET` | `/ok` | Health probe, returns `OK` |
 | `GET` | `/` | Upload page (`templates/upload.html`) |
 | `POST` | `/` | Upload one or more files via multipart field `file`, optional `?subdir=<path>` |
+| `GET` | `/agent/docs` | Agent API documentation (HTML) for all APIs under `/agent/api/` |
+| `POST` | `/agent/api/v1/files` | Agent API upload (one or more files); requires `Authorization: Bearer <UPSERVER_AGENTUP_API_TOKEN>` when enabled, otherwise same multipart contract as `/` plus UTC datetime filename prefix |
 | `GET` | `/static/<path>` | Serves embedded static assets (`default.css`) |
+
+The server exits at startup if `UPSERVER_AGENTUP_ENABLED` is unset, empty, or
+not `true` or `false`, or if it is `true` and `UPSERVER_AGENTUP_API_TOKEN` is
+unset or empty. When enabled is `false`, the token variable is optional.
+
+### Agent upload API
+
+`POST /agent/api/v1/files` is intended for programmatic clients such as AI
+agents that run on the public internet. It accepts the same multipart payload
+(`file` field, repeatable to upload multiple files in one request, optional
+`?subdir=<path>`) and always returns JSON containing only `status` and `files`
+(no `urls` field, regardless of `SHOW_URL`). Saved agent API filenames are
+prefixed with the UTC datetime in `YYYYMMDD-HHMMSS_` format (for example
+`agents/20261226-193000_report.pdf`). Requests without a matching
+`Authorization: Bearer <token>` header receive `401` JSON and
+`WWW-Authenticate: Bearer`. The agent routes are only registered when
+`UPSERVER_AGENTUP_ENABLED=true`.
+
+`GET /agent/docs` serves an HTML usage page covering every API under
+`/agent/api/` and is available without a token when the agent API is enabled.
+
+Only `fs-upserver` enables the API (`UPSERVER_AGENTUP_ENABLED=true`);
+`fs-upserver-cksns` sets `UPSERVER_AGENTUP_ENABLED=false` and disables it.
+`fs-upserver` reads the token from the Vaultwarden item `upserver.agent-upload-api`
+in `DevOps/Koishi` (create it with a custom field `token` before deploying). The
+Traefik `Ingress` `fs-upserver-upload-api` routes
+`/agent/` on `p.<domainx>` directly to the app without Basic Auth, while
+retaining the IP-filter middleware and the 2 GB request body middleware.
+
+The optional `subdir` query argument selects the destination subdirectory; the
+example below uses `?subdir=agents` to save under `agents/`. Omit `subdir` to
+upload to the root when `UPSERVER_ALLOWED_ROOT` allows it.
+
+Example:
+
+```bash
+curl -fsS -X POST "https://p.<domainx>/agent/api/v1/files?subdir=agents" \
+  -H "Authorization: Bearer ${UPSERVER_AGENTUP_API_TOKEN}" \
+  -F "file=@report.pdf" \
+  -F "file=@notes.txt"
+```
 
 Validation rules:
 
@@ -87,9 +136,12 @@ Validation rules:
 - Uploading to the root is rejected with `403` when `UPSERVER_ALLOWED_ROOT=false`.
 - When `UPSERVER_ALLOWED_SUBDIRS` is set, only listed subdirectories are accepted.
 - Filenames are sanitized to ASCII letters, digits, `.`, `_`, and `-`, with
-  whitespace runs collapsed to `_`; empty sanitized names are skipped.
-- Success response: `{"status":"success","files":[...]}` plus, when `SHOW_URL=true`,
-  `"urls":["<ROOT_URL>/<relative-path>", ...]`.
+  whitespace runs collapsed to `_`; empty sanitized names are skipped. Agent API
+  uploads additionally prefix the sanitized name with the UTC `YYYYMMDD-HHMMSS_`
+  datetime.
+- Success response for `POST /`: `{"status":"success","files":[...]}` plus, when
+  `SHOW_URL=true`, `"urls":["<ROOT_URL>/<relative-path>", ...]`. The agent API
+  returns only `status` and `files` and never includes `urls`.
 - Errors are JSON with `status: "failed"` and `message` (`400`, `403`, `500`).
 
 The upload page renders a dropdown when `UPSERVER_ALLOWED_SUBDIRS` is set and a
@@ -137,7 +189,7 @@ configured root.
 ## Build and deploy
 
 ```bash
-./upserver/build.sh     # build fs-upserver image, restart fs-upserver-cksns
+./upserver/build.sh     # build fs-upserver image, restart fs-upserver and fs-upserver-cksns
 ./downserver/build.sh   # build fs-downserver image, restart private/cksns
 ./deploy.sh             # apply all manifests
 ```
@@ -150,5 +202,5 @@ For local upserver testing:
 
 ```bash
 cd upserver/code
-UPSERVER_PUBLIC_ADDR=127.0.0.1:8080 UPSERVER_UPLOAD_DIR=/tmp/upserver-files go run .
+UPSERVER_PUBLIC_ADDR=127.0.0.1:8080 UPSERVER_UPLOAD_DIR=/tmp/upserver-files UPSERVER_AGENTUP_ENABLED=true UPSERVER_AGENTUP_API_TOKEN=dev-token go run .
 ```

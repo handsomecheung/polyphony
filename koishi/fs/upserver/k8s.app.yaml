@@ -24,6 +24,11 @@ spec:
         - name: app
           image: cloudpublic/default/fs-upserver:latest
           imagePullPolicy: Always
+          env:
+            - name: UPSERVER_AGENTUP_ENABLED
+              value: "true"
+            - name: UPSERVER_AGENTUP_API_TOKEN
+              value: "{{ tacet://org/Default/DevOps/Koishi/upserver.agent-upload-api/token }}"
           volumeMounts:
             - name: juicefs-files
               subPath: warehouse/upserver/default
@@ -119,6 +124,34 @@ spec:
       http:
         paths:
           - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fs-upserver
+                port:
+                  name: default
+  tls:
+    - hosts:
+        - "p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}"
+      secretName: p-domainx
+
+---
+# Agent docs and upload API: /agent/ bypasses browser Basic Auth; API calls use the app Bearer token.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fs-upserver-upload-api
+  namespace: default
+  annotations:
+    cert-manager.io/cluster-issuer: cluster-letsencrypt-dns-cloudflare
+    traefik.ingress.kubernetes.io/router.middlewares: middleware-antimitm@kubernetescrd,default-fsupserversizelimit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: "p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}"
+      http:
+        paths:
+          - path: /agent/
             pathType: Prefix
             backend:
               service:
