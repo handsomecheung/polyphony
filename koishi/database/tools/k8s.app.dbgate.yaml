@@ -90,7 +90,7 @@ spec:
               readOnly: true
           env:
             - name: CONNECTIONS
-              value: postgreslocal,postgresckdev,postgresckprod,postgresaiven,pushionsprod,cijsfawsdev,cijsfawsprod,ciipasssystem,ciipasseucdev,ciipasseucprod,ciipasslibrary,subscout,openclawdefault,openclawkzk
+              value: postgreslocal,postgresckdev,postgresckprod,postgresaiven,cijsfawsprod,ciipasssystem,ciipasseucdev,ciipasseucprod,ciipasslibrary,subscout,openclawdefault,openclawkzk
 
             - name: LABEL_postgreslocal
               value: Koishi PostgreSQL Local
@@ -152,32 +152,6 @@ spec:
               value: /etc/dbgate/aiven/ca.pem
             - name: SSL_REJECT_UNAUTHORIZED_postgresaiven
               value: "1"
-
-            - name: LABEL_pushionsprod
-              value: Pushions-Prod
-            - name: SERVER_pushionsprod
-              value: database.ck-pushion-prod
-            - name: PORT_pushionsprod
-              value: "5432"
-            - name: USER_pushionsprod
-              value: pushions
-            - name: PASSWORD_pushionsprod
-              value: "{{ tacet://org/Default/DevOps/Koishi/pushion.db.pushions/password }}"
-            - name: ENGINE_pushionsprod
-              value: postgres@dbgate-plugin-postgres
-
-            - name: LABEL_cijsfawsdev
-              value: CI-JSF-Dev
-            - name: SERVER_cijsfawsdev
-              value: {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/host }}
-            - name: PORT_cijsfawsdev
-              value: "3306"
-            - name: USER_cijsfawsdev
-              value: jsfnewsubuser
-            - name: PASSWORD_cijsfawsdev
-              value: "{{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/password }}"
-            - name: ENGINE_cijsfawsdev
-              value: mysql@dbgate-plugin-mysql
 
             - name: LABEL_cijsfawsprod
               value: CI-JSF-Prod
