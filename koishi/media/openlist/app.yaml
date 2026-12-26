@@ -43,7 +43,7 @@ spec:
         runAsGroup: 1000
       containers:
         - name: app
-          image: openlistteam/openlist:v4.1.1
+          image: openlistteam/openlist:v4.2.10
           imagePullPolicy: Always
           volumeMounts:
             - name: default-common
