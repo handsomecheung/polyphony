@@ -32,6 +32,9 @@ spec:
         - name: user-data-slight
           persistentVolumeClaim:
             claimName: nfs-disk-user-data-slight
+        - name: juicefs-files
+          persistentVolumeClaim:
+            claimName: juicefs-files
         - name: temp
           emptyDir:
             sizeLimit: 30Gi
@@ -48,24 +51,27 @@ spec:
               subPath: openlist/data
             - name: temp
               mountPath: /opt/openlist/data/temp
+            - name: juicefs-files
+              mountPath: /mnt/juicefs-files
+              mountPropagation: HostToContainer
             - name: user-data-music
-              mountPath: /mnt/user-data-music/upload
+              mountPath: /mnt/local/user-data-music/upload
               subPath: upload
             - name: user-data-others
-              mountPath: /mnt/user-data-others/upload
+              mountPath: /mnt/local/user-data-others/upload
               subPath: upload
             - name: user-data-slight
-              mountPath: /mnt/user-data-slight/upload
+              mountPath: /mnt/local/user-data-slight/upload
               subPath: upload
             - name: user-data-slight
-              mountPath: /mnt/user-data-slight/share-point
+              mountPath: /mnt/local/user-data-slight/share-point
               subPath: share-point
             - name: user-data-slight
               subPath: private-data/hero
-              mountPath: /mnt/user-data-slight/private-data/hero
+              mountPath: /mnt/local/user-data-slight/private-data/hero
             - name: user-data-slight
               subPath: private-data/hero-pending
-              mountPath: /mnt/user-data-slight/private-data/hero-pending
+              mountPath: /mnt/local/user-data-slight/private-data/hero-pending
           ports:
             - name: default
               containerPort: 5244

@@ -1,0 +1,24 @@
+dashboard:
+  enabled: false
+defaultMountImage:
+  ce: juicedata/mount:ce-v1.4.2
+
+# CSI queries the volume UUID before starting the mount pod.
+controller:
+  extraVolumes:
+    - name: aiven-ca
+      secret:
+        secretName: juicefs-aiven-ca
+  extraVolumeMounts:
+    - name: aiven-ca
+      mountPath: /etc/juicefs/aiven
+      readOnly: true
+node:
+  extraVolumes:
+    - name: aiven-ca
+      secret:
+        secretName: juicefs-aiven-ca
+  extraVolumeMounts:
+    - name: aiven-ca
+      mountPath: /etc/juicefs/aiven
+      readOnly: true

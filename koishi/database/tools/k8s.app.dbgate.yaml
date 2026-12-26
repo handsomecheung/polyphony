@@ -10,6 +10,16 @@ data:
     {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/ip }} {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/host }}
 
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dbgate-aiven-ca
+  namespace: default
+type: Opaque
+data:
+  ca.pem: {{ tacet://org/Default/DevOps/Koishi/aiven.koishi.pg-juicefs/ca.pem?encoding=base64 }}
+
+---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -49,6 +59,9 @@ spec:
         - name: dns-config
           configMap:
             name: dbgate-dns-config
+        - name: aiven-ca
+          secret:
+            secretName: dbgate-aiven-ca
         - name: coder-workspaces
           persistentVolumeClaim:
             claimName: nfs-disk-coder-workspaces
@@ -60,6 +73,9 @@ spec:
             - name: dns-config
               mountPath: /etc/hosts
               subPath: hosts
+              readOnly: true
+            - name: aiven-ca
+              mountPath: /etc/dbgate/aiven
               readOnly: true
             - name: coder-workspaces
               subPath: private-workspace/workspace/encrypted-configs/.subscout/subscout.db
@@ -74,7 +90,7 @@ spec:
               readOnly: true
           env:
             - name: CONNECTIONS
-              value: postgreslocal,postgresckdev,postgresckprod,pushionsprod,cijsfawsdev,cijsfawsprod,ciipasssystem,ciipasseucdev,ciipasseucprod,ciipasslibrary,subscout,openclawdefault,openclawkzk
+              value: postgreslocal,postgresckdev,postgresckprod,postgresaiven,pushionsprod,cijsfawsdev,cijsfawsprod,ciipasssystem,ciipasseucdev,ciipasseucprod,ciipasslibrary,subscout,openclawdefault,openclawkzk
 
             - name: LABEL_postgreslocal
               value: Koishi PostgreSQL Local
@@ -114,6 +130,28 @@ spec:
               value: "{{ tacet://org/Default/DevOps/Koishi/CK/Prod/database.postgres.ck-prod.accounts/postgres }}"
             - name: ENGINE_postgresckprod
               value: postgres@dbgate-plugin-postgres
+
+            - name: LABEL_postgresaiven
+              value: Koishi PostgreSQL Aiven
+            - name: SERVER_postgresaiven
+              value: "{{ tacet://org/Default/DevOps/Koishi/aiven.koishi.pg-juicefs/host }}"
+            - name: PORT_postgresaiven
+              value: "{{ tacet://org/Default/DevOps/Koishi/aiven.koishi.pg-juicefs/port }}"
+            - name: USER_postgresaiven
+              value: "{{ tacet://org/Default/DevOps/Koishi/aiven.koishi.pg-juicefs/username }}"
+            - name: PASSWORD_postgresaiven
+              value: "{{ tacet://org/Default/DevOps/Koishi/aiven.koishi.pg-juicefs/password }}"
+            - name: ENGINE_postgresaiven
+              value: postgres@dbgate-plugin-postgres
+            # DATABASE_postgresaiven would restrict DbGate to a single database.
+            - name: CONNECTION_postgresaiven_defaultDatabase
+              value: juicefs
+            - name: USE_SSL_postgresaiven
+              value: "1"
+            - name: SSL_CA_FILE_postgresaiven
+              value: /etc/dbgate/aiven/ca.pem
+            - name: SSL_REJECT_UNAUTHORIZED_postgresaiven
+              value: "1"
 
             - name: LABEL_pushionsprod
               value: Pushions-Prod

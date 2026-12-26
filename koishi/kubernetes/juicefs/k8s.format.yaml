@@ -1,0 +1,62 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: juicefs-format-
+  namespace: juicefs-system
+spec:
+  ttlSecondsAfterFinished: 3600
+  activeDeadlineSeconds: 300
+  backoffLimit: 0
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: format
+          image: juicedata/mount:ce-v1.4.2
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              : "${JFS_RSA_PASSPHRASE:?}" "${ACCESS_KEY:?}" "${SECRET_KEY:?}" "${BUCKET:?}"
+              : "${META_URL:?}" "${VOLUME_NAME:?}" "${TRASH_DAYS:?}"
+              juicefs format --no-update --storage s3 --bucket "$BUCKET" \
+                --encrypt-rsa-key /key/encrypt_rsa_key --trash-days "$TRASH_DAYS" "$META_URL" "$VOLUME_NAME"
+              config=$(juicefs config "$META_URL")
+              for setting in "\"Name\": \"$VOLUME_NAME\"" "\"Bucket\": \"$BUCKET\"" '"EncryptKey": "removed"'; do
+                echo "$config" | grep -Fq "$setting" || {
+                  echo "Unexpected JuiceFS volume configuration" >&2
+                  exit 1
+                }
+              done
+          envFrom:
+            - secretRef:
+                name: juicefs-format
+          env:
+            - name: VOLUME_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: juicefs-files
+                  key: name
+            - name: META_URL
+              valueFrom:
+                secretKeyRef:
+                  name: juicefs-files
+                  key: metaurl
+          volumeMounts:
+            - name: aiven-ca
+              mountPath: /etc/juicefs/aiven
+              readOnly: true
+            - name: key
+              mountPath: /key
+              readOnly: true
+      volumes:
+        - name: aiven-ca
+          secret:
+            secretName: juicefs-aiven-ca
+        - name: key
+          secret:
+            secretName: juicefs-files
+            defaultMode: 0400
+            items:
+              - key: encrypt_rsa_key
+                path: encrypt_rsa_key
