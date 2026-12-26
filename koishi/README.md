@@ -4,7 +4,7 @@ Koishi is a personal home-lab Kubernetes cluster managed as a fully declarative 
 
 ## Concept
 
-- **Web-First (Web >>> App)**: Every service that normally requires a desktop or mobile application is replaced with, or supplemented by, a browser-accessible equivalent—DBGate for databases, Coder/code-server for IDEs, Guacamole for remote desktops, openlist for file browsing, JupyterLab for notebooks. No specialized client is ever required.
+- **Web-First (Web >>> App)**: Every service that normally requires a desktop or mobile application is replaced with, or supplemented by, a browser-accessible equivalent—DBGate for databases, Guacamole for remote desktops, openlist for file browsing, JupyterLab for notebooks. No specialized client is ever required.
 - **Access From Anywhere**: A layered connectivity stack (Cloudflare proxy, WireGuard, DDNS, Traefik ingress) ensures every internal service is reachable from any network without manual VPN configuration.
 - **HTTPS Everywhere**: TLS is mandatory and automatic. cert-manager issues wildcard and per-domain certificates via Let's Encrypt DNS-01 challenges resolved through the Cloudflare API. HTTP is globally redirected to HTTPS at the Traefik entrypoint.
 - **No Secrets in Code**: Sensitive values are never committed. All `{{ tacet://org/Default/DevOps/Koishi/item-name/password }}` placeholders in YAML and Dockerfile sources are rendered at deploy time by Tacet through `tacet-wrapper` against a self-hosted Vaultwarden vault. The git history is clean by design; the `infra/` hooks enforce this with a pre-commit keyword blacklist.

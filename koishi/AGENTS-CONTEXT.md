@@ -58,13 +58,11 @@ All download services use Sablier (grouped as `download`), start at 0 replicas, 
 | Gollum               | `gollum/`                | Git-backed wiki; read-only mount of notebook repo                                                  |
 | JupyterLab           | `jupyterlab/`            | PyTorch and TensorFlow instances on `miniba`; Sablier 1 h; token + SSO auth                        |
 | Guacamole            | `guacamole/`             | Clientless RDP/VNC/SSH gateway; PostgreSQL session store; Sablier 1 h                              |
-| Coder                | `coder/`                 | Remote dev workspace platform (Helm); GitHub OAuth only; Sablier 1 h                               |
-| code-server (devbox) | `devbox/`                | VS Code in browser, part of devbox; SSH + MFA access                                               |
 | Calibre-Web          | `calibre-web-automated/` | E-book library; Sablier 1 h                                                                        |
 | Markviewer           | `markviewer/`            | Caddy-based Markdown renderer for notebook/openclaw workspaces                                     |
 | WebDAV               | `webdav/`                | Per-user Caddy WebDAV server; 20 GB limit; Sablier 2 h; 4 users                                    |
 | FolderSync           | `foldersync/`            | SSH/SFTP ingress for photo sync and notebook sharing; LoadBalancer port 37000                      |
-| FS (file tools)      | `fs/`                    | Static downserver, Flask upserver (Sablier), and code-server IDE for file exchange                 |
+| FS (file tools)      | `fs/`                    | Static downserver and Flask upserver (Sablier) for file exchange                                   |
 | openclaw             | `openclaw/`              | AI agent framework (Node.js); dual instances (default + KZK/LINE webhook); Caddy workspace sidecar |
 | webreader            | `webreader/`             | Webpage-to-Markdown proxy & reader service in Go; abstracts Jina Reader (`r.jina.ai`) and future scraping backends |
 | ghbridge             | `ghbridge/`              | GitHub App API for agent issue and PR operations. See the [ghbridge agent context](ghbridge/AGENTS-CONTEXT.md) for the Muse workflow. |

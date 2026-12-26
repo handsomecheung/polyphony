@@ -8,7 +8,7 @@ The devbox is built on Ubuntu 24.04 but leverages the **Nix package manager** to
 
 ## Key Features
 
-- **Multi-Access**: Connect via traditional SSH or use **VS Code in the browser** via `code-server`.
+- **Multi-Access**: Connect via traditional SSH.
 - **Declarative Tooling**: Most development tools (Go, Node.js, Python, Kubernetes CLI, etc.) are managed via Nix.
 - **Reproducible Environment**: Environment initialization is handled by Ansible and shell scripts during container startup.
 - **Secure by Design**: SSH access requires both a password and **Google Authenticator MFA**.
@@ -21,7 +21,6 @@ The devbox is built on Ubuntu 24.04 but leverages the **Nix package manager** to
 - **Package Managers**: Nix (primary), APT (system dependencies)
 - **Editors**: 
     - Emacs 30 (with Doom Emacs support)
-    - `code-server` (Web IDE)
     - Neovim
 - **Languages**: Go, Node.js 22, Python 3.12, Ruby 3.2, JDK 21
 - **MFA**: `libpam-google-authenticator`
