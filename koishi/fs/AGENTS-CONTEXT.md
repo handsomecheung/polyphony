@@ -10,11 +10,11 @@ The folder contains two Go applications and their Kubernetes definitions:
 - `upserver/` — Go upload server (`code/main.go`, `code/go.mod`, embedded
   `code/templates/upload.html` and `code/static/default.css`, scratch Dockerfile).
 - `downserver/` — Go static file server (`main.go`, scratch Dockerfile).
-- `k8s.app.*.yaml` — manifests for five workloads (`fs-upserver`,
-  `fs-upserver-cksns`, `fs-downserver`, `fs-downserver-cksns`,
-  `fs-downserver-private`).
-- `deploy.sh`, `upserver/build.sh`, `downserver/build.sh` — deployment and build
-  helpers.
+- `upserver/k8s.app*.yaml` and `downserver/k8s.app*.yaml` — manifests for five
+  workloads (`fs-upserver`, `fs-upserver-cksns`, `fs-downserver`,
+  `fs-downserver-cksns`, `fs-downserver-private`).
+- `deploy.sh`, `upserver/deploy.sh`, `downserver/deploy.sh`, `upserver/build.sh`,
+  `downserver/build.sh` — deployment and build helpers.
 
 ## Rules
 
@@ -31,7 +31,7 @@ The folder contains two Go applications and their Kubernetes definitions:
 - `fs-downserver-cksns` and `fs-upserver-cksns` intentionally share the host
   path `/mnt/runtime-data-app/commondata/downserver/cksns`. If you move one,
   move the other and update `ROOT_URL` (`.../cksns`) in
-  `k8s.app.upserver.cksns.yaml` to match.
+  `upserver/k8s.app.cksns.yaml` to match.
 - Upload restrictions in `fs-upserver-cksns` (`UPSERVER_ALLOWED_ROOT=false`,
   `UPSERVER_ALLOWED_SUBDIRS=pawwriting,forma`) are intentional; do not widen
   them without a request. If upload subdirectories change, keep the dropdown
@@ -67,7 +67,7 @@ The folder contains two Go applications and their Kubernetes definitions:
   hosts without explicit approval.
 - The `build.sh` scripts build the image and restart specific deployments; if you
   add a manifest or deployment, update the relevant `build.sh` restart list and
-  `deploy.sh`.
+  the component `deploy.sh`.
 
 ## Common tasks
 

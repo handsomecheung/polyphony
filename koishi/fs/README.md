@@ -14,31 +14,37 @@ host path `/mnt/runtime-data-app/commondata/downserver/cksns`).
 
 ```text
 fs/
-├── deploy.sh                    # Applies all manifests with my-k8s-deploy
+├── deploy.sh                    # Runs upserver/ and downserver/ deploy scripts
 ├── upserver/
 │   ├── build.sh                 # Kaniko build + rollout restart of fs-upserver-cksns
+│   ├── deploy.sh                # Applies upserver manifests with my-k8s-deploy
 │   ├── Dockerfile               # Go 1.24 build, scratch image
+│   ├── k8s.app.yaml
+│   ├── k8s.app.cksns.yaml
 │   └── code/
 │       ├── main.go              # Go upload server (stdlib only)
 │       ├── go.mod               # Module definition
 │       ├── templates/upload.html
 │       └── static/default.css
-├── downserver/
-│   ├── build.sh                 # Kaniko build + rollout restart of private/cksns
-│   ├── Dockerfile               # Go 1.24 build, distroless-style scratch image
-│   └── main.go                  # Go static file / listing server
-└── k8s.app.*.yaml               # Kubernetes manifests for each instance
+└── downserver/
+    ├── build.sh                 # Kaniko build + rollout restart of private/cksns
+    ├── deploy.sh                # Applies downserver manifests with my-k8s-deploy
+    ├── Dockerfile               # Go 1.24 build, distroless-style scratch image
+    ├── k8s.app.yaml
+    ├── k8s.app.private.yaml
+    ├── k8s.app.cksns.yaml
+    └── main.go                  # Go static file / listing server
 ```
 
 ## Deployment topology
 
 | Manifest | Workload | Listens / data | Exposure |
 |---|---|---|---|
-| `k8s.app.upserver.yaml` | `fs-upserver` (1 replica) | PVC `juicefs-files` subPath `warehouse/upserver/default` → `/files` | Ingress `p.<domainx>` with Basic Auth + 2 GB request buffer |
-| `k8s.app.upserver.cksns.yaml` | `fs-upserver-cksns` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/cksns` → `/files` | Ingress `upserver-cksns.<domainx>` (SSO) and `upserver-cksns.home4p.<domainx>` |
-| `k8s.app.downserver.yaml` | `fs-downserver` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/__default__` → `/data/default` | Ingress `downserver.<domainx>` at `/` |
-| `k8s.app.downserver.cksns.yaml` | `fs-downserver-cksns` (1 replica) | same `cksns` hostPath → `/data/cksns`, root `/data` | Ingress `downserver.<domainx>` at `/cksns/` |
-| `k8s.app.downserver.private.yaml` | `fs-downserver-private` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/private` → `/data/private` | ClusterIP Service only; no Ingress |
+| `upserver/k8s.app.yaml` | `fs-upserver` (1 replica) | PVC `juicefs-files` subPath `warehouse/upserver/default` → `/files` | Ingress `p.<domainx>` with Basic Auth + 2 GB request buffer |
+| `upserver/k8s.app.cksns.yaml` | `fs-upserver-cksns` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/cksns` → `/files` | Ingress `upserver-cksns.<domainx>` (SSO) and `upserver-cksns.home4p.<domainx>` |
+| `downserver/k8s.app.yaml` | `fs-downserver` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/__default__` → `/data/default` | Ingress `downserver.<domainx>` at `/` |
+| `downserver/k8s.app.cksns.yaml` | `fs-downserver-cksns` (1 replica) | same `cksns` hostPath → `/data/cksns`, root `/data` | Ingress `downserver.<domainx>` at `/cksns/` |
+| `downserver/k8s.app.private.yaml` | `fs-downserver-private` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/private` → `/data/private` | ClusterIP Service only; no Ingress |
 
 All workloads are pinned to node `nur` and use the `default` namespace.
 `deploy.sh` applies all five manifests. `upserver/build.sh` builds
