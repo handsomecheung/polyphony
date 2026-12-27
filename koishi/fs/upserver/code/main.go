@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	defaultPublicAddr  = ":80"
+	defaultPublicAddr  = ":8080"
 	defaultUploadDir   = "/files"
 	agentDocsPath      = "/agent/docs"
 	agentFilesAPIPath  = "/agent/api/v1/files"

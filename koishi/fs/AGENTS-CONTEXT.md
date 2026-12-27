@@ -74,6 +74,11 @@ The folder contains two Go applications and their Kubernetes definitions:
 
 - `fs-upserver` runs one replica backed by the `juicefs-files` PVC
   (`warehouse/upserver/default` subPath mounted at `/files`).
+- Both upserver deployments run as UID/GID 1000 and listen on container port
+  8080; Services expose port 80. Their `fix-permissions` init container chowns
+  `/files` to `1000:1000` before the app starts so uploads are written as
+  non-root. Keep the Dockerfile `USER 1000:1000` and manifest `securityContext`
+  consistent, and use a port above 1024.
 - `fs-upserver` is protected by Basic Auth (`upserverbasicauth` middleware) and a
   2 GB Traefik request body buffer (`fsupserversizelimit`). `fs-upserver-cksns`
   uses SSO on the main ingress (the `home4p` host bypasses SSO by design).

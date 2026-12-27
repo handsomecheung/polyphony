@@ -50,6 +50,10 @@ fs/
 | `downserver/k8s.app.private.yaml` | `fs-downserver-private` (1 replica) | hostPath `/mnt/runtime-data-app/commondata/downserver/private` → `/data/private` | ClusterIP Service only; no Ingress |
 
 All workloads are pinned to node `nur` and use the `default` namespace.
+`upserver` containers run as UID/GID 1000 (`runAsUser`/`runAsGroup`/`fsGroup`)
+and listen on container port 8080 (the Service still exposes port 80). A
+`fix-permissions` init container runs as root and chowns `/files` recursively
+to `1000:1000` so existing root-owned uploads remain writable.
 `deploy.sh` applies all five manifests. `upserver/build.sh` builds
 `cloudpublic/default/fs-upserver:latest` and restarts `fs-upserver` and
 `fs-upserver-cksns`. `downserver/build.sh` builds
@@ -58,7 +62,8 @@ and `fs-downserver-cksns`.
 
 ## upserver
 
-Go HTTP server (`upserver/code/main.go`), exposed on port 80.
+Go HTTP server (`upserver/code/main.go`), Service exposed on port 80 and
+container listening on port 8080 by default.
 
 The template and static CSS are embedded into the binary with `go:embed`. The
 server has no third-party dependencies, and incoming multipart uploads are
@@ -68,7 +73,7 @@ streamed directly to disk.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `UPSERVER_PUBLIC_ADDR` | `:80` | Listen address |
+| `UPSERVER_PUBLIC_ADDR` | `:8080` | Listen address |
 | `UPSERVER_UPLOAD_DIR` | `/files` | Root directory for uploaded files |
 | `SHOW_URL` | `false` | When `true`, include downloadable `urls` in `POST /` browser responses (the agent API never includes `urls`) |
 | `ROOT_URL` | empty | Base URL prepended to relative paths when building `urls` for `POST /` browser responses (e.g. `https://downserver.<domainx>/cksns`) |

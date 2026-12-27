@@ -8,4 +8,5 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /upserver-se
 
 FROM scratch
 COPY --from=build /upserver-server /upserver-server
+USER 1000:1000
 ENTRYPOINT ["/upserver-server"]
