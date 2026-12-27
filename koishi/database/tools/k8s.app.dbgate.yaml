@@ -7,7 +7,6 @@ metadata:
 data:
   hosts: |
     {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.prod/ip }} {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.prod/host }}
-    {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/ip }} {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/host }}
 
 ---
 apiVersion: v1
@@ -385,7 +384,7 @@ spec:
               readOnly: true
           env:
             - name: CONNECTIONS
-              value: postgresckdev,cijsfawsdev,ciipasssystem,ciipasseucdev,ciipasseucprod,ciipasslibrary
+              value: postgresckdev,ciipasssystem,ciipasseucdev,ciipasseucprod,ciipasslibrary
 
             - name: LABEL_postgresckdev
               value: Koishi PostgreSQL CK Dev
@@ -399,19 +398,6 @@ spec:
               value: "{{ tacet://org/Default/DevOps/Koishi/CK/Dev/database.postgres.ck-dev.accounts/postgres }}"
             - name: ENGINE_postgresckdev
               value: postgres@dbgate-plugin-postgres
-
-            - name: LABEL_cijsfawsdev
-              value: CI-JSF-Dev
-            - name: SERVER_cijsfawsdev
-              value: {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/host }}
-            - name: PORT_cijsfawsdev
-              value: "3306"
-            - name: USER_cijsfawsdev
-              value: jsfnewsubuser
-            - name: PASSWORD_cijsfawsdev
-              value: "{{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/password }}"
-            - name: ENGINE_cijsfawsdev
-              value: mysql@dbgate-plugin-mysql
 
             - name: LABEL_ciipasssystem
               value: CI-IPASS-System
@@ -619,12 +605,6 @@ spec:
     - to:
         - ipBlock:
             cidr: {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.prod/ip }}/32
-      ports:
-        - protocol: TCP
-          port: 3306
-    - to:
-        - ipBlock:
-            cidr: {{ tacet://org/Default/DevOps/Koishi/db.ci-jsf.newsub.aws.dev/ip }}/32
       ports:
         - protocol: TCP
           port: 3306
