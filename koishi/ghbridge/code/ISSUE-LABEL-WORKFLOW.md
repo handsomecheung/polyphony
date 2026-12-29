@@ -53,8 +53,8 @@ For existing issues, ghbridge interprets `status:ready-for-qa` and `status:verif
 
 - Check the current issue state before acting. Leave issues with `manual-only` or `status:needs-human` to humans. Missing permissions or requirements that need a human decision are grounds for escalation.
 - New issues start in `status:needs-triage`. `ghbridge` adds that status by default when creating an issue from the API, cleans up duplicate `status:*` labels so only one remains, and rejects attempts to create an issue with `status:needs-fix`.
-- With ghbridge, send the full desired `labels` array in one issue update. Start from the current labels and verify that the response shows the intended status and attempt before proceeding.
-- A single label update preserves status exclusivity. For concurrent workers, serialize the read, eligibility check, and write per issue through the caller or orchestrator. ghbridge accepts label replacement without a precondition on the previous status, so a successful update alone cannot establish which worker won a concurrent claim.
+- With ghbridge, send the full desired `labels` array and the observed status as `old_status` in one issue update. Start from the current labels and verify that the response shows the intended status and attempt before proceeding.
+- ghbridge checks the status under the issue lock. If two workers claim the same issue through one ghbridge process, the first successful claim changes the status and the second gets `409 status_conflict`. On conflict, fetch the issue again and reassess eligibility before acting. Direct GitHub edits can overlap with the check and write.
 - Keep repairs within the routed project. For example, scope an `app:web` fix to `apps/web/`. Explain any necessary shared-package changes in the pull request.
 
 ## Checker Agent discovers an issue
@@ -73,7 +73,7 @@ A human reviews issues in `status:needs-triage`, confirms the scope, and moves t
 ## Coding agent claims and fixes an issue
 
 1. Poll only open issues with `status:needs-fix` and without `manual-only`. Do not claim issues in `status:needs-triage`. If the issue has reached two attempts, move it to `status:needs-human`, comment that the retry budget is exhausted, and stop.
-2. Claim the issue before working on a branch. In one label update, replace `status:needs-fix` with `status:in-progress` and replace any old `attempt:*` with the incremented attempt.
+2. Claim the issue before working on a branch. Set `old_status` to `status:needs-fix`. In the same update, replace `status:needs-fix` with `status:in-progress` and replace any old `attempt:*` with the incremented attempt.
 3. When the fix is ready for Dev, open or update the pull request with `Related issue: #<issue_number>` in its description. This plain reference keeps the issue open through merge and production verification. Post the pull request URL as an issue comment. Keep `status:in-progress` through deployment.
 4. If tests fail, context is missing, or the run times out before handoff, comment with the failure reason. Replace `status:in-progress` with `status:needs-fix` if another automatic attempt is available. Use `status:needs-human` when the retry budget is exhausted or a blocker requires human intervention.
 

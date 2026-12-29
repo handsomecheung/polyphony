@@ -118,7 +118,7 @@ func prepareCreateIssue(payload map[string]any) *bridgeError {
 	return nil
 }
 
-func validateUpdateStatus(labels []string, current gitHubResource) ([]string, *bridgeError) {
+func validateUpdateStatus(labels []string, previous string) ([]string, *bridgeError) {
 	status, problem := statusLabel(labels)
 	if problem != nil {
 		return nil, problem
@@ -126,7 +126,6 @@ func validateUpdateStatus(labels []string, current gitHubResource) ([]string, *b
 	if status == "" {
 		return labels, nil
 	}
-	previous := currentStatusLabel(current.Labels)
 	if previous == "" || previous == status {
 		return normalizeStatusLabels(labels, status), nil
 	}
@@ -144,20 +143,30 @@ func validateUpdateStatus(labels []string, current gitHubResource) ([]string, *b
 	return normalizeStatusLabels(labels, status), nil
 }
 
+func canonicalStatus(name string) string {
+	switch name {
+	case "status:awaiting-dev-deploy":
+		return statusInProgress
+	case "status:ready-for-qa":
+		return statusReadyForQADev
+	case "status:verified":
+		return statusVerifiedDev
+	default:
+		return name
+	}
+}
+
 func currentStatusLabel(labels []gitHubLabel) string {
+	var unknown string
 	for _, label := range labels {
-		// Interpret legacy labels on existing issues without accepting them on writes.
-		switch label.Name {
-		case "status:awaiting-dev-deploy":
-			return statusInProgress
-		case "status:ready-for-qa":
-			return statusReadyForQADev
-		case "status:verified":
-			return statusVerifiedDev
+		status := canonicalStatus(label.Name)
+		if slices.Contains(validStatuses, status) {
+			return status
 		}
-		if slices.Contains(validStatuses, label.Name) {
-			return label.Name
+		// An unrecognized status must not match an explicit null old_status.
+		if strings.HasPrefix(status, statusPrefix) {
+			unknown = status
 		}
 	}
-	return ""
+	return unknown
 }

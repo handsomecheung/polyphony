@@ -289,9 +289,9 @@ func TestIssueLabels(t *testing.T) {
 		labels                []any
 	}{
 		{"POST", testIssuePath, `{"title":"Label example","labels":["source:checker-agent","app:web"]}`, 201, []any{"source:checker-agent", "app:web", "status:needs-triage"}},
-		{"PATCH", testIssuePath + "/7", `{"labels":["manual-only"]}`, 200, []any{"manual-only"}},
+		{"PATCH", testIssuePath + "/7", `{"old_status":"status:needs-triage","labels":["manual-only"]}`, 200, []any{"manual-only"}},
 		{"PATCH", testIssuePath + "/7", `{"title":"New title"}`, 200, []any{"manual-only"}},
-		{"PATCH", testIssuePath + "/7", `{"labels":[]}`, 200, []any{}},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null,"labels":[]}`, 200, []any{}},
 	} {
 		body := checkResponse(t, f.send(check.method, check.path, check.payload, testAgent), check.status)
 		if !reflect.DeepEqual(body["labels"], check.labels) {
@@ -396,7 +396,7 @@ func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
 
 	f.calls = nil
 	updated := checkResponse(t, f.send("PATCH", testIssuePath+"/7",
-		`{"labels":["source:checker-agent","status:needs-human","manual-only"]}`, testAgent), 200)
+		`{"old_status":"status:needs-triage","labels":["source:checker-agent","status:needs-human","manual-only"]}`, testAgent), 200)
 	if !reflect.DeepEqual(updated["labels"], []any{"source:checker-agent", "status:needs-human", "manual-only"}) {
 		t.Fatalf("unexpected updated issue labels: %v", updated["labels"])
 	}
@@ -409,6 +409,69 @@ func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
 	}
 	if !createdDuringUpdate["status:needs-human"] || !createdDuringUpdate["manual-only"] || createdDuringUpdate["source:checker-agent"] {
 		t.Fatalf("unexpected labels created during update: %v", createdDuringUpdate)
+	}
+}
+
+func TestConcurrentIssueClaims(t *testing.T) {
+	f := newFixture(t)
+	f.issue["labels"] = []string{statusNeedsFix}
+	const claim = `{"old_status":"status:needs-fix","labels":["status:in-progress","attempt:1"]}`
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for _, agent := range []string{testAgent, testAgent + "-editor"} {
+		go func() {
+			<-start
+			results <- f.send("PATCH", testIssuePath+"/7", claim, agent)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.Code == http.StatusConflict {
+		first, second = second, first
+	}
+	checkResponse(t, first, 200)
+	conflict := checkResponse(t, second, 409)
+	if conflict["code"] != "status_conflict" || !reflect.DeepEqual(conflict["details"], map[string]any{"current_status": statusInProgress}) {
+		t.Fatalf("unexpected claim conflict: %v", conflict)
+	}
+	patches := 0
+	for _, call := range f.calls {
+		if call.method == http.MethodPatch {
+			patches++
+			if _, sent := call.body["old_status"]; sent {
+				t.Fatal("old_status leaked into the GitHub request")
+			}
+		}
+	}
+	if patches != 1 {
+		t.Fatalf("expected one GitHub PATCH, got %d", patches)
+	}
+}
+
+func TestStatusConflictBeforeWrites(t *testing.T) {
+	f := newFixture(t)
+	for _, check := range []struct {
+		labels  []string
+		payload string
+		current any
+	}{
+		{nil, `{"old_status":"status:needs-fix","labels":["status:in-progress"]}`, nil},
+		{[]string{statusNeedsFix}, `{"old_status":null,"labels":[]}`, statusNeedsFix},
+		{[]string{"status:custom"}, `{"old_status":null,"labels":[]}`, "status:custom"},
+		{[]string{"status:verified"}, `{"old_status":"status:needs-fix","title":"Stale","labels":["manual-only"]}`, statusVerifiedDev},
+		{[]string{statusInProgress}, `{"old_status":"status:needs-fix","body":"Stale"}`, statusInProgress},
+	} {
+		f.issue["labels"] = check.labels
+		f.calls = nil
+		body := checkResponse(t, f.send("PATCH", testIssuePath+"/7", check.payload, testAgent), 409)
+		if !reflect.DeepEqual(body["details"], map[string]any{"current_status": check.current}) {
+			t.Fatalf("unexpected conflict: %v", body)
+		}
+		for _, call := range f.calls {
+			if call.path != "/app/installations/456/access_tokens" && (call.method != http.MethodGet || call.path != testUpstream+"/issues/7") {
+				t.Fatalf("unexpected GitHub call on conflict: %v", call)
+			}
+		}
 	}
 }
 
@@ -469,7 +532,7 @@ func TestStatusTransitions(t *testing.T) {
 	for _, check := range cases {
 		f.issue["labels"] = []any{check.from, labelSourceCheckerAgent}
 		f.calls = nil
-		payload := fmt.Sprintf(`{"labels":["%s","%s"]}`, labelSourceCheckerAgent, check.to)
+		payload := fmt.Sprintf(`{"old_status":"%s","labels":["%s","%s"]}`, check.from, labelSourceCheckerAgent, check.to)
 		body := checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), check.status)
 		if check.status == 200 {
 			if !reflect.DeepEqual(body["labels"], []any{labelSourceCheckerAgent, check.to}) {
@@ -490,15 +553,15 @@ func TestStatusTransitions(t *testing.T) {
 	f.issue["labels"] = []any{"status:needs-fix", "source:muse"}
 	f.calls = nil
 	body := checkResponse(t, f.send("PATCH", testIssuePath+"/7",
-		`{"labels":["status:in-progress","source:muse","status:in-progress"]}`, testAgent), 200)
+		`{"old_status":"status:needs-fix","labels":["status:in-progress","source:muse","status:in-progress"]}`, testAgent), 200)
 	if !reflect.DeepEqual(body["labels"], []any{"status:in-progress", labelSourceCheckerAgent}) {
 		t.Fatalf("expected a single status and the updated source label: %v", body["labels"])
 	}
 	for _, payload := range []string{
-		`{"labels":["source:checker-agent","status:in-progress","status:in-review"]}`,
-		`{"labels":["source:checker-agent","status:future"]}`,
-		`{"labels":["status:ready-for-qa"]}`,
-		`{"labels":["status:verified"]}`,
+		`{"old_status":"status:in-progress","labels":["source:checker-agent","status:in-progress","status:in-review"]}`,
+		`{"old_status":"status:in-progress","labels":["source:checker-agent","status:future"]}`,
+		`{"old_status":"status:in-progress","labels":["status:ready-for-qa"]}`,
+		`{"old_status":"status:in-progress","labels":["status:verified"]}`,
 	} {
 		f.calls = nil
 		checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), 422)
@@ -658,13 +721,19 @@ func TestRejectUnauthenticatedAndInvalidRequests(t *testing.T) {
 		{"PATCH", testIssuePath + "/7", `{}`},
 		{"PATCH", testIssuePath + "/7", `{"body":null}`},
 		{"PATCH", testIssuePath + "/7", `{"state":"closed"}`},
-		{"PATCH", testIssuePath + "/7", `{"labels":null}`},
-		{"PATCH", testIssuePath + "/7", `{"labels":"bug"}`},
-		{"PATCH", testIssuePath + "/7", `{"labels":[null]}`},
-		{"PATCH", testIssuePath + "/7", `{"labels":[" "]}`},
-		{"PATCH", testIssuePath + "/7", `{"labels":[123]}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":[]}`},
+		{"PATCH", testIssuePath + "/7", `{"labels":["status:in-progress"]}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":"","labels":[]}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":123,"labels":[]}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":"status:future","labels":[]}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null,"labels":null}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null,"labels":"bug"}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null,"labels":[null]}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null,"labels":[" "]}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null,"labels":[123]}`},
 		{"POST", testIssuePath, `{"title":"Undefined label","labels":["bug"]}`},
-		{"PATCH", testIssuePath + "/7", `{"labels":["bug"]}`},
+		{"PATCH", testIssuePath + "/7", `{"old_status":null,"labels":["bug"]}`},
 		{"POST", testPullPath, `{"title":"PR","head":"topic","base":"main","labels":["bug"]}`},
 		{"GET", testIssuePath + "?page=0", ""},
 		{"GET", testIssuePath + "?per_page=101", ""},

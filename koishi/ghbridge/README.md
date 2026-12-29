@@ -12,7 +12,7 @@ Routes share the prefix `/v1/repos/{owner}/{repo}`. Repository names are case-in
 |---|---|---|---|
 | `list_issues` | `GET /issues` | Optional query parameters `labels`, `page`, and `per_page` | `200` |
 | `create_issue` | `POST /issues` | Required `title`, optional Markdown `body` and `labels` | `201` |
-| `update_issue` | `PATCH /issues/{number}` | At least one of `title`, `body`, or `labels`. An empty string clears the body. Omitted fields retain their values. | `200` |
+| `update_issue` | `PATCH /issues/{number}` | At least one of `title`, `body`, or `labels`. Sending `labels` requires `old_status`. An empty string clears the body. Omitted fields retain their values. | `200` |
 | `close_issue` | `POST /issues/{number}/close` | Required `reason`, either `completed` or `not_planned`. For issues with a workflow status, `completed` requires `status:verified-prod` and returns `422` before that point. Closed issues return their current state and reason. | `200` |
 | `create_issue_comment` | `POST /issues/{number}/comments` | Required nonblank Markdown `body` | `201` |
 | `create_pull_request` | `POST /pulls` | Required `title`, `head`, and `base`. Optional Markdown `body` and `draft`, which defaults to `true`. Both branches must already exist in the target repository. | `201` |
@@ -26,6 +26,10 @@ Issue and pull request objects include `kind`, `repository`, `number`, `url`, `t
 `create_issue_comment` returns the comment's `id`, `url`, and `body`, with `number` identifying the target issue. For example, send `{"body":"Dev QA passed (environment: https://dev.example.org)"}`.
 
 Send `labels` as an array of label names, such as `["source:checker-agent", "app:web"]`. On an update, the array replaces all current labels. Omit it to keep them, or send `[]` to clear them. Use the labels defined in the [issue label workflow](code/ISSUE-LABEL-WORKFLOW.md). On update, ghbridge converts the legacy `source:muse` label to `source:checker-agent`. Other undefined labels return `422 invalid_request` before any GitHub request. If a defined label does not exist in the repository, `ghbridge` creates it automatically with its workflow color and description before writing the issue. `ghbridge` also validates `status:*` transitions, keeps at most one `status:*` label, and reserves `status:needs-triage` to `status:needs-fix` for humans on GitHub.
+
+`old_status` is the status you observed before preparing the update. Use JSON `null` for an issue without a status. Include it even when sending `labels: []` or keeping the same status. For title or body edits alone, you can omit it or supply it to check the status.
+
+ghbridge compares `old_status` with the latest GitHub status under the issue lock. It maps legacy names to their current equivalents on both sides. A missing required `old_status` returns `422 invalid_request`. A mismatch returns `409 status_conflict` with `details.current_status` set to the current status or `null`. The entire update stops before label creation or the GitHub PATCH. Fetch the issue again and check eligibility before retrying.
 
 For workflow issues, use `Related issue: #123` in the PR description to keep the issue open after merge. Opening or updating a PR triggers Dev deployment without human review. CI/CD moves the issue from `status:in-progress` to `status:ready-for-qa-dev` after health checks pass. After the Checker Agent sets `status:verified-dev`, the coding agent requests human review and sets `status:in-review`. Only after approval may the PR merge into `master` and deploy to production for another verification. If review leads to changes, return to `status:in-progress` before updating the PR for another Dev check. An administrator reviews the results and closes the issue on GitHub after `status:verified-prod`. If the repository has existing `status:ready-for-qa` or `status:verified` labels, rename them on GitHub to `status:ready-for-qa-dev` and `status:verified-dev` so the Dev filters find those issues.
 
@@ -52,6 +56,11 @@ curl --fail-with-body "$repo_url/issues" \
 curl --fail-with-body --get "$repo_url/issues" \
   -H "Authorization: Bearer ${GHBRIDGE_AGENT_TOKEN}" \
   --data-urlencode 'labels=status:ready-for-qa-dev'
+
+curl --fail-with-body -X PATCH "$repo_url/issues/123" \
+  -H "Authorization: Bearer ${GHBRIDGE_AGENT_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{"old_status":"status:needs-fix","labels":["source:checker-agent","app:web","status:in-progress","attempt:1"]}'
 
 curl --fail-with-body "$repo_url/issues/123/comments" \
   -H "Authorization: Bearer ${GHBRIDGE_AGENT_TOKEN}" \

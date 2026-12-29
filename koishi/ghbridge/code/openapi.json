@@ -303,6 +303,7 @@
     "/v1/repos/{owner}/{repo}/issues/{number}": {
       "patch": {
         "summary": "Update Issue",
+        "description": "When replacing labels, send old_status with the issue status you observed. A mismatch rejects the entire update before any labels are created. Fetch the issue again and recheck eligibility before retrying.",
         "operationId": "update_issue",
         "security": [
           {
@@ -394,7 +395,7 @@
             }
           },
           "409": {
-            "description": "Existing pull request",
+            "description": "status_conflict. The current issue status differs from old_status. details.current_status contains the current status or null when the issue has no status.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1027,6 +1028,25 @@
       },
       "IssuePatch": {
         "properties": {
+          "old_status": {
+            "type": ["string", "null"],
+            "enum": [
+              "status:needs-triage",
+              "status:needs-fix",
+              "status:in-progress",
+              "status:ready-for-qa-dev",
+              "status:verified-dev",
+              "status:in-review",
+              "status:ready-for-qa-prod",
+              "status:verified-prod",
+              "status:needs-human",
+              "status:awaiting-dev-deploy",
+              "status:ready-for-qa",
+              "status:verified",
+              null
+            ],
+            "description": "Required with labels, including an empty array. Use null for an issue without a status. Legacy names match their current equivalents. Optional for title or body edits, which also check the status when supplied."
+          },
           "title": {
             "type": "string",
             "maxLength": 256,
@@ -1050,7 +1070,14 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "minProperties": 1,
+        "dependentRequired": {
+          "labels": ["old_status"]
+        },
+        "anyOf": [
+          {"required": ["title"]},
+          {"required": ["body"]},
+          {"required": ["labels"]}
+        ],
         "title": "IssuePatch"
       },
       "IssueResult": {

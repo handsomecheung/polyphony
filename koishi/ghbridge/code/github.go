@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -413,20 +414,31 @@ func (g *gitHub) changeIssue(ctx context.Context, repo string, spec repository, 
 	if problem != nil {
 		return nil, problem
 	}
+	previous := currentStatusLabel(current.Labels)
 	if payload["state"] == "closed" {
 		if current.State == "closed" {
 			return current.result(repo, false, false)
 		}
 		if payload["state_reason"] == "completed" {
-			status := currentStatusLabel(current.Labels)
-			if status != "" && status != statusVerifiedProd {
+			if slices.Contains(validStatuses, previous) && previous != statusVerifiedProd {
 				return nil, failure(422, "invalid_request",
 					"An issue in the label workflow must reach status:verified-prod before it can be closed as completed.")
 			}
 		}
 	}
+	if expected, ok := payload["old_status"].(string); ok {
+		delete(payload, "old_status")
+		if expected != previous {
+			problem := failure(http.StatusConflict, "status_conflict", "The issue status differs from old_status. Fetch the issue again before retrying.")
+			problem.details = map[string]any{"current_status": nil}
+			if previous != "" {
+				problem.details["current_status"] = previous
+			}
+			return nil, problem
+		}
+	}
 	if labels, ok := payload["labels"].([]string); ok {
-		validated, problem := validateUpdateStatus(labels, current)
+		validated, problem := validateUpdateStatus(labels, previous)
 		if problem != nil {
 			return nil, problem
 		}
