@@ -7,34 +7,40 @@ import (
 )
 
 const (
-	statusNeedsTriage = "status:needs-triage"
-	statusNeedsFix    = "status:needs-fix"
-	statusInProgress  = "status:in-progress"
-	statusInReview    = "status:in-review"
-	statusReadyForQA  = "status:ready-for-qa"
-	statusVerified    = "status:verified"
-	statusNeedsHuman  = "status:needs-human"
-	statusPrefix      = "status:"
+	statusNeedsTriage    = "status:needs-triage"
+	statusNeedsFix       = "status:needs-fix"
+	statusInProgress     = "status:in-progress"
+	statusReadyForQADev  = "status:ready-for-qa-dev"
+	statusVerifiedDev    = "status:verified-dev"
+	statusInReview       = "status:in-review"
+	statusReadyForQAProd = "status:ready-for-qa-prod"
+	statusVerifiedProd   = "status:verified-prod"
+	statusNeedsHuman     = "status:needs-human"
+	statusPrefix         = "status:"
 )
 
 var validStatuses = []string{
 	statusNeedsTriage,
 	statusNeedsFix,
 	statusInProgress,
+	statusReadyForQADev,
+	statusVerifiedDev,
 	statusInReview,
-	statusReadyForQA,
-	statusVerified,
+	statusReadyForQAProd,
+	statusVerifiedProd,
 	statusNeedsHuman,
 }
 
 var allowedTransitions = map[string][]string{
-	statusNeedsTriage: {statusNeedsFix, statusNeedsHuman},
-	statusNeedsFix:    {statusInProgress, statusNeedsHuman},
-	statusInProgress:  {statusInReview, statusNeedsFix, statusNeedsHuman},
-	statusInReview:    {statusReadyForQA, statusNeedsHuman},
-	statusReadyForQA:  {statusVerified, statusNeedsFix, statusNeedsHuman},
-	statusVerified:    {},
-	statusNeedsHuman:  {},
+	statusNeedsTriage:    {statusNeedsFix, statusNeedsHuman},
+	statusNeedsFix:       {statusInProgress, statusNeedsHuman},
+	statusInProgress:     {statusReadyForQADev, statusNeedsFix, statusNeedsHuman},
+	statusReadyForQADev:  {statusVerifiedDev, statusNeedsFix, statusNeedsHuman},
+	statusVerifiedDev:    {statusInReview, statusNeedsHuman},
+	statusInReview:       {statusInProgress, statusReadyForQAProd, statusNeedsHuman},
+	statusReadyForQAProd: {statusVerifiedProd, statusNeedsHuman},
+	statusVerifiedProd:   {},
+	statusNeedsHuman:     {},
 }
 
 func invalidStatus(path, code, message string) *bridgeError {
@@ -140,7 +146,16 @@ func validateUpdateStatus(labels []string, current gitHubResource) ([]string, *b
 
 func currentStatusLabel(labels []gitHubLabel) string {
 	for _, label := range labels {
-		if strings.HasPrefix(label.Name, statusPrefix) && slices.Contains(validStatuses, label.Name) {
+		// Interpret legacy labels on existing issues without accepting them on writes.
+		switch label.Name {
+		case "status:awaiting-dev-deploy":
+			return statusInProgress
+		case "status:ready-for-qa":
+			return statusReadyForQADev
+		case "status:verified":
+			return statusVerifiedDev
+		}
+		if slices.Contains(validStatuses, label.Name) {
 			return label.Name
 		}
 	}

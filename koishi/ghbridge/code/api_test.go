@@ -237,6 +237,23 @@ func TestCreateIssueResendsAndReusesInstallationToken(t *testing.T) {
 	}
 }
 
+func TestCloseCompletedWorkflowIssue(t *testing.T) {
+	f := newFixture(t)
+	path := testIssuePath + "/7/close"
+	for _, status := range []string{"status:verified", statusVerifiedDev, statusReadyForQAProd} {
+		f.issue["labels"] = []string{status}
+		checkResponse(t, f.send("POST", path, `{"reason":"completed"}`, testAgent), 422)
+		if f.issue["state"] != "open" {
+			t.Fatalf("issue closed prematurely at %s", status)
+		}
+	}
+	f.issue["labels"] = []string{"status:verified-prod"}
+	closed := checkResponse(t, f.send("POST", path, `{"reason":"completed"}`, testAgent), 200)
+	if closed["state"] != "closed" || closed["state_reason"] != "completed" {
+		t.Fatalf("unexpected closure: %v", closed)
+	}
+}
+
 func TestEditAndCloseIssue(t *testing.T) {
 	f := newFixture(t)
 	path := testIssuePath + "/7"
@@ -271,7 +288,7 @@ func TestIssueLabels(t *testing.T) {
 		status                int
 		labels                []any
 	}{
-		{"POST", testIssuePath, `{"title":"Label example","labels":["source:muse","app:web"]}`, 201, []any{"source:muse", "app:web", "status:needs-triage"}},
+		{"POST", testIssuePath, `{"title":"Label example","labels":["source:checker-agent","app:web"]}`, 201, []any{"source:checker-agent", "app:web", "status:needs-triage"}},
 		{"PATCH", testIssuePath + "/7", `{"labels":["manual-only"]}`, 200, []any{"manual-only"}},
 		{"PATCH", testIssuePath + "/7", `{"title":"New title"}`, 200, []any{"manual-only"}},
 		{"PATCH", testIssuePath + "/7", `{"labels":[]}`, 200, []any{}},
@@ -302,8 +319,8 @@ func TestCreateIssueDefaultStatusAndNeedsFixRejection(t *testing.T) {
 		labels  []any
 	}{
 		{`{"title":"No labels"}`, []any{"status:needs-triage"}},
-		{`{"title":"Bug","labels":["source:muse"]}`, []any{"source:muse", "status:needs-triage"}},
-		{`{"title":"Explicit","labels":["status:needs-triage","source:muse"]}`, []any{"status:needs-triage", "source:muse"}},
+		{`{"title":"Bug","labels":["source:checker-agent"]}`, []any{"source:checker-agent", "status:needs-triage"}},
+		{`{"title":"Explicit","labels":["status:needs-triage","source:checker-agent"]}`, []any{"status:needs-triage", "source:checker-agent"}},
 		{`{"title":"Manual","labels":["status:needs-human","manual-only"]}`, []any{"status:needs-human", "manual-only"}},
 	} {
 		body := checkResponse(t, f.send("POST", testIssuePath, check.payload, testAgent), 201)
@@ -314,15 +331,16 @@ func TestCreateIssueDefaultStatusAndNeedsFixRejection(t *testing.T) {
 
 	callsBefore := len(f.calls)
 	for _, payload := range []string{
-		`{"title":"Skip triage","labels":["source:muse","status:needs-fix"]}`,
+		`{"title":"Skip triage","labels":["source:checker-agent","status:needs-fix"]}`,
 		`{"title":"Two statuses","labels":["status:needs-triage","status:needs-human"]}`,
 		`{"title":"Invalid initial","labels":["status:in-progress"]}`,
 		`{"title":"Unknown status","labels":["status:unknown"]}`,
 		`{"title":"Undefined label","labels":["bug"]}`,
+		`{"title":"Legacy source","labels":["source:muse"]}`,
 	} {
 		w := f.send("POST", testIssuePath, payload, testAgent)
 		body := checkResponse(t, w, 422)
-		if payload == `{"title":"Skip triage","labels":["source:muse","status:needs-fix"]}` {
+		if payload == `{"title":"Skip triage","labels":["source:checker-agent","status:needs-fix"]}` {
 			message, _ := body["message"].(string)
 			if body["code"] != "invalid_request" || !strings.Contains(message, "status:needs-triage") {
 				t.Fatalf("expected a status:needs-triage hint: %v", body)
@@ -343,8 +361,8 @@ func TestCreateIssueDefaultStatusAndNeedsFixRejection(t *testing.T) {
 func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
 	f := newFixture(t)
 	created := checkResponse(t, f.send("POST", testIssuePath,
-		`{"title":"Labels","labels":["source:muse","status:needs-triage","app:web","attempt:1"]}`, testAgent), 201)
-	wantLabels := []any{"source:muse", "status:needs-triage", "app:web", "attempt:1"}
+		`{"title":"Labels","labels":["source:checker-agent","status:needs-triage","app:web","attempt:1"]}`, testAgent), 201)
+	wantLabels := []any{"source:checker-agent", "status:needs-triage", "app:web", "attempt:1"}
 	if !reflect.DeepEqual(created["labels"], wantLabels) {
 		t.Fatalf("unexpected created issue labels: %v", created["labels"])
 	}
@@ -361,7 +379,7 @@ func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
 			}
 		}
 	}
-	for _, label := range []string{"source:muse", "status:needs-triage", "app:web", "attempt:1"} {
+	for _, label := range []string{"source:checker-agent", "status:needs-triage", "app:web", "attempt:1"} {
 		if !createdLabels[label] {
 			t.Fatalf("missing label creation for %q: %v", label, f.calls)
 		}
@@ -369,7 +387,7 @@ func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
 
 	f.calls = nil
 	checkResponse(t, f.send("POST", testIssuePath,
-		`{"title":"Existing labels","labels":["source:muse","status:needs-triage","app:web","attempt:1"]}`, testAgent), 201)
+		`{"title":"Existing labels","labels":["source:checker-agent","status:needs-triage","app:web","attempt:1"]}`, testAgent), 201)
 	for _, call := range f.calls {
 		if call.method == http.MethodPost && call.path == testUpstream+"/labels" {
 			t.Fatalf("existing labels were recreated: %v", call)
@@ -378,8 +396,8 @@ func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
 
 	f.calls = nil
 	updated := checkResponse(t, f.send("PATCH", testIssuePath+"/7",
-		`{"labels":["source:muse","status:needs-human","manual-only"]}`, testAgent), 200)
-	if !reflect.DeepEqual(updated["labels"], []any{"source:muse", "status:needs-human", "manual-only"}) {
+		`{"labels":["source:checker-agent","status:needs-human","manual-only"]}`, testAgent), 200)
+	if !reflect.DeepEqual(updated["labels"], []any{"source:checker-agent", "status:needs-human", "manual-only"}) {
 		t.Fatalf("unexpected updated issue labels: %v", updated["labels"])
 	}
 	createdDuringUpdate := make(map[string]bool)
@@ -389,7 +407,7 @@ func TestAutoCreatesMissingWorkflowLabels(t *testing.T) {
 			createdDuringUpdate[name] = true
 		}
 	}
-	if !createdDuringUpdate["status:needs-human"] || !createdDuringUpdate["manual-only"] || createdDuringUpdate["source:muse"] {
+	if !createdDuringUpdate["status:needs-human"] || !createdDuringUpdate["manual-only"] || createdDuringUpdate["source:checker-agent"] {
 		t.Fatalf("unexpected labels created during update: %v", createdDuringUpdate)
 	}
 }
@@ -417,26 +435,44 @@ func TestStatusTransitions(t *testing.T) {
 		{statusNeedsTriage, statusNeedsHuman, 200},
 		{statusNeedsTriage, statusNeedsFix, 403},
 		{statusNeedsTriage, statusInProgress, 422},
-		{statusNeedsTriage, statusVerified, 422},
+		{statusNeedsTriage, statusVerifiedDev, 422},
 		{statusNeedsFix, statusInProgress, 200},
 		{statusNeedsFix, statusNeedsTriage, 422},
-		{statusInProgress, statusInReview, 200},
+		{statusInProgress, "status:awaiting-dev-deploy", 422},
+		{statusInProgress, statusInReview, 422},
 		{statusInProgress, statusNeedsFix, 200},
-		{statusInProgress, statusReadyForQA, 422},
-		{statusInReview, statusReadyForQA, 200},
+		{statusInProgress, statusReadyForQADev, 200},
+		{statusInProgress, statusVerifiedDev, 422},
+		{"status:awaiting-dev-deploy", statusReadyForQADev, 200},
+		{"status:awaiting-dev-deploy", statusInReview, 422},
+		{statusReadyForQADev, statusVerifiedDev, 200},
+		{statusReadyForQADev, statusNeedsFix, 200},
+		{statusVerifiedDev, statusNeedsFix, 422},
+		{statusVerifiedDev, statusInReview, 200},
+		{statusVerifiedDev, statusReadyForQAProd, 422},
+		{statusVerifiedDev, statusVerifiedProd, 422},
+		{statusInReview, statusInProgress, 200},
+		{statusInReview, statusReadyForQAProd, 200},
+		{statusInReview, statusNeedsHuman, 200},
+		{statusInReview, statusReadyForQADev, 422},
 		{statusInReview, statusNeedsFix, 422},
-		{statusReadyForQA, statusVerified, 200},
-		{statusReadyForQA, statusNeedsFix, 200},
-		{statusVerified, statusNeedsFix, 422},
+		{statusReadyForQAProd, statusVerifiedProd, 200},
+		{statusReadyForQAProd, statusNeedsHuman, 200},
+		{statusReadyForQAProd, statusNeedsFix, 422},
+		{statusVerifiedProd, statusNeedsHuman, 422},
+		{"status:ready-for-qa", statusVerifiedDev, 200},
+		{"status:verified", statusInReview, 200},
+		{"status:verified", statusReadyForQAProd, 422},
+		{"status:verified", statusVerifiedProd, 422},
 		{statusNeedsHuman, statusInProgress, 422},
 	}
 	for _, check := range cases {
-		f.issue["labels"] = []any{check.from, labelSourceMuse}
+		f.issue["labels"] = []any{check.from, labelSourceCheckerAgent}
 		f.calls = nil
-		payload := fmt.Sprintf(`{"labels":["%s","%s"]}`, labelSourceMuse, check.to)
+		payload := fmt.Sprintf(`{"labels":["%s","%s"]}`, labelSourceCheckerAgent, check.to)
 		body := checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), check.status)
 		if check.status == 200 {
-			if !reflect.DeepEqual(body["labels"], []any{labelSourceMuse, check.to}) {
+			if !reflect.DeepEqual(body["labels"], []any{labelSourceCheckerAgent, check.to}) {
 				t.Fatalf("%s -> %s: unexpected labels %v", check.from, check.to, body["labels"])
 			}
 		} else {
@@ -451,16 +487,18 @@ func TestStatusTransitions(t *testing.T) {
 		}
 	}
 
-	f.issue["labels"] = []any{"status:needs-fix", labelSourceMuse}
+	f.issue["labels"] = []any{"status:needs-fix", "source:muse"}
 	f.calls = nil
 	body := checkResponse(t, f.send("PATCH", testIssuePath+"/7",
 		`{"labels":["status:in-progress","source:muse","status:in-progress"]}`, testAgent), 200)
-	if !reflect.DeepEqual(body["labels"], []any{"status:in-progress", labelSourceMuse}) {
-		t.Fatalf("duplicate status label was not cleaned up: %v", body["labels"])
+	if !reflect.DeepEqual(body["labels"], []any{"status:in-progress", labelSourceCheckerAgent}) {
+		t.Fatalf("expected a single status and the updated source label: %v", body["labels"])
 	}
 	for _, payload := range []string{
-		`{"labels":["source:muse","status:in-progress","status:in-review"]}`,
-		`{"labels":["source:muse","status:future"]}`,
+		`{"labels":["source:checker-agent","status:in-progress","status:in-review"]}`,
+		`{"labels":["source:checker-agent","status:future"]}`,
+		`{"labels":["status:ready-for-qa"]}`,
+		`{"labels":["status:verified"]}`,
 	} {
 		f.calls = nil
 		checkResponse(t, f.send("PATCH", testIssuePath+"/7", payload, testAgent), 422)
@@ -475,11 +513,11 @@ func TestStatusTransitions(t *testing.T) {
 func TestListOpenIssuesPreservesPaginationAfterFilteringPRs(t *testing.T) {
 	f := newFixture(t)
 	f.issue["body"] = "Fingerprint: sample-id"
-	f.issue["labels"] = []string{"status:ready-for-qa"}
+	f.issue["labels"] = []string{"status:ready-for-qa-dev"}
 	f.upstream = func(r *http.Request, _ map[string]any) (*http.Response, error) {
 		query := r.URL.Query()
 		if r.Method != "GET" || r.URL.Path != testUpstream+"/issues" || query.Get("state") != "open" ||
-			query.Get("labels") != "status:ready-for-qa,help wanted" || query.Get("per_page") != "2" {
+			query.Get("labels") != "status:ready-for-qa-dev,help wanted" || query.Get("per_page") != "2" {
 			t.Fatalf("unexpected GitHub issue list request: %s %s", r.Method, r.URL)
 		}
 		pr := map[string]any{"pull_request": map[string]any{}}
@@ -501,14 +539,14 @@ func TestListOpenIssuesPreservesPaginationAfterFilteringPRs(t *testing.T) {
 			return nil, nil
 		}
 	}
-	path := testIssuePath + "?labels=status%3Aready-for-qa%2Chelp+wanted&per_page=2"
+	path := testIssuePath + "?labels=status%3Aready-for-qa-dev%2Chelp+wanted&per_page=2"
 	page := checkResponse(t, f.send("GET", path, "", testAgent), 200)
 	issues, ok := page["issues"].([]any)
 	if !ok || len(issues) != 1 || page["next_page"] != float64(2) {
 		t.Fatalf("unexpected issue page: %v", page)
 	}
 	issue := issues[0].(map[string]any)
-	if issue["body"] != f.issue["body"] || !reflect.DeepEqual(issue["labels"], []any{"status:ready-for-qa"}) {
+	if issue["body"] != f.issue["body"] || !reflect.DeepEqual(issue["labels"], []any{"status:ready-for-qa-dev"}) {
 		t.Fatalf("missing fingerprint or labels: %v", issue)
 	}
 	for _, check := range []struct {
@@ -528,7 +566,7 @@ func TestListOpenIssuesPreservesPaginationAfterFilteringPRs(t *testing.T) {
 func TestCreateIssueComment(t *testing.T) {
 	f := newFixture(t)
 	upstream := f.upstream
-	const markdown = "Muse QA passed\n\nEnvironment: https://preview.example"
+	const markdown = "Dev QA passed\n\nEnvironment: https://preview.example"
 	const commentURL = "https://github.com/example/project/issues/7#issuecomment-456"
 	f.upstream = func(r *http.Request, body map[string]any) (*http.Response, error) {
 		if r.Method == "GET" && r.URL.Path == testUpstream+"/issues" {
@@ -546,7 +584,7 @@ func TestCreateIssueComment(t *testing.T) {
 		return response(201, map[string]any{"id": 456, "html_url": commentURL, "body": markdown}), nil
 	}
 	path := testIssuePath + "/7/comments"
-	payload := `{"body":"Muse QA passed\n\nEnvironment: https://preview.example"}`
+	payload := `{"body":"Dev QA passed\n\nEnvironment: https://preview.example"}`
 	checkResponse(t, f.send("GET", testIssuePath, "", testAgent), 200)
 	comment := checkResponse(t, f.send("POST", path, payload, testAgent), 201)
 	if comment["kind"] != "issue_comment" || comment["id"] != float64(456) ||

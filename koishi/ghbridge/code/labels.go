@@ -8,10 +8,10 @@ import (
 )
 
 const (
-	labelSourceMuse = "source:muse"
-	labelManualOnly = "manual-only"
-	labelAttempt1   = "attempt:1"
-	labelAttempt2   = "attempt:2"
+	labelSourceCheckerAgent = "source:checker-agent"
+	labelManualOnly         = "manual-only"
+	labelAttempt1           = "attempt:1"
+	labelAttempt2           = "attempt:2"
 )
 
 var appLabelPattern = regexp.MustCompile(`^app:[a-z0-9][a-z0-9._-]{0,45}$`)
@@ -25,28 +25,41 @@ var workflowLabelNames = []string{
 	statusNeedsTriage,
 	statusNeedsFix,
 	statusInProgress,
+	statusReadyForQADev,
+	statusVerifiedDev,
 	statusInReview,
-	statusReadyForQA,
-	statusVerified,
+	statusReadyForQAProd,
+	statusVerifiedProd,
 	statusNeedsHuman,
-	labelSourceMuse,
+	labelSourceCheckerAgent,
 	labelManualOnly,
 	labelAttempt1,
 	labelAttempt2,
 }
 
 var workflowLabelDefinitions = map[string]labelDefinition{
-	statusNeedsTriage: {Color: "fbca04", Description: "Newly created issue awaiting human triage and confirmation"},
-	statusNeedsFix:    {Color: "d73a4a", Description: "Open for a coding agent to claim or retry"},
-	statusInProgress:  {Color: "1d76db", Description: "Claimed by a coding agent working on a branch"},
-	statusInReview:    {Color: "5319e7", Description: "Pull request opened and awaiting deployment to Dev"},
-	statusReadyForQA:  {Color: "0e8a16", Description: "Dev deployment passed health checks and awaits Muse"},
-	statusVerified:    {Color: "006b75", Description: "Muse verified the fix and the pull request awaits merge"},
-	statusNeedsHuman:  {Color: "b60205", Description: "Automation is paused for human intervention"},
-	labelSourceMuse:   {Color: "c5def5", Description: "Issue discovered by Muse"},
-	labelManualOnly:   {Color: "d93f0b", Description: "High-risk work that must be handled by a human"},
-	labelAttempt1:     {Color: "e4e669", Description: "Coding agent claim attempt 1"},
-	labelAttempt2:     {Color: "e4e669", Description: "Coding agent claim attempt 2"},
+	statusNeedsTriage:       {Color: "fbca04", Description: "Newly created issue awaiting human triage and confirmation"},
+	statusNeedsFix:          {Color: "d73a4a", Description: "Open for a coding agent to claim or retry"},
+	statusInProgress:        {Color: "1d76db", Description: "Coding agent is working on the fix or CI/CD is deploying it to Dev"},
+	statusReadyForQADev:     {Color: "0e8a16", Description: "Dev deployment passed health checks and awaits the Checker Agent"},
+	statusVerifiedDev:       {Color: "006b75", Description: "Checker Agent verified the fix on Dev and the pull request awaits a review request"},
+	statusInReview:          {Color: "5319e7", Description: "Human code review requested after Dev verification"},
+	statusReadyForQAProd:    {Color: "0e8a16", Description: "Production deployment passed health checks and awaits the Checker Agent"},
+	statusVerifiedProd:      {Color: "006b75", Description: "Checker Agent verified the fix in production and the issue awaits administrator closure"},
+	statusNeedsHuman:        {Color: "b60205", Description: "Automation is paused for human intervention"},
+	labelSourceCheckerAgent: {Color: "c5def5", Description: "Issue discovered by the Checker Agent"},
+	labelManualOnly:         {Color: "d93f0b", Description: "High-risk work that must be handled by a human"},
+	labelAttempt1:           {Color: "e4e669", Description: "Coding agent claim attempt 1"},
+	labelAttempt2:           {Color: "e4e669", Description: "Coding agent claim attempt 2"},
+}
+
+// Updates may include the original source label copied from an existing issue.
+func normalizeSourceLabels(labels []string) {
+	for i, label := range labels {
+		if label == "source:muse" {
+			labels[i] = labelSourceCheckerAgent
+		}
+	}
 }
 
 func workflowLabelDefinition(name string) (labelDefinition, bool) {

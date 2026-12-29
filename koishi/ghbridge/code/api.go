@@ -217,6 +217,7 @@ func (a *api) execute(r *http.Request, agentID, repo, operation string, number i
 	default:
 		if operation == updateIssue {
 			if labels, ok := payload["labels"].([]string); ok {
+				normalizeSourceLabels(labels)
 				if _, problem := statusLabel(labels); problem != nil {
 					return nil, problem
 				}

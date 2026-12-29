@@ -413,8 +413,17 @@ func (g *gitHub) changeIssue(ctx context.Context, repo string, spec repository, 
 	if problem != nil {
 		return nil, problem
 	}
-	if payload["state"] == "closed" && current.State == "closed" {
-		return current.result(repo, false, false)
+	if payload["state"] == "closed" {
+		if current.State == "closed" {
+			return current.result(repo, false, false)
+		}
+		if payload["state_reason"] == "completed" {
+			status := currentStatusLabel(current.Labels)
+			if status != "" && status != statusVerifiedProd {
+				return nil, failure(422, "invalid_request",
+					"An issue in the label workflow must reach status:verified-prod before it can be closed as completed.")
+			}
+		}
 	}
 	if labels, ok := payload["labels"].([]string); ok {
 		validated, problem := validateUpdateStatus(labels, current)

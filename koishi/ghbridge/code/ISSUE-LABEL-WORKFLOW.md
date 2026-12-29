@@ -1,6 +1,6 @@
 # GitHub issue label workflow
 
-Muse discovers and verifies issues. Coding agents claim issues, implement fixes, and open pull requests. CI/CD deploys the fix to Dev and hands it back to Muse for verification.
+The Checker Agent discovers issues. Coding agents claim issues, implement fixes, and open pull requests. CI/CD deploys the fix to Dev for the Checker Agent to verify. A human reviews the code before merge. CI/CD then deploys to production for the Checker Agent to verify again. An administrator closes the issue after production verification.
 
 ## Labels
 
@@ -10,10 +10,12 @@ Every issue in this workflow has exactly one `status:*` label. Replace the curre
 | --- | --- |
 | `status:needs-triage` | Default initial state for a newly created issue; awaits human triage and confirmation |
 | `status:needs-fix` | Open for a coding agent to claim or retry |
-| `status:in-progress` | Claimed by a coding agent working on a branch |
-| `status:in-review` | Pull request opened and awaiting deployment to Dev |
-| `status:ready-for-qa` | Dev deployment passed health checks and awaits Muse |
-| `status:verified` | Muse verified the fix and the pull request awaits merge |
+| `status:in-progress` | Coding agent is working on the fix or CI/CD is deploying it to Dev |
+| `status:ready-for-qa-dev` | Dev deployment passed health checks and awaits the Checker Agent |
+| `status:verified-dev` | Checker Agent verified the fix on Dev and the pull request awaits a review request |
+| `status:in-review` | Human code review requested after Dev verification |
+| `status:ready-for-qa-prod` | Production deployment passed health checks and awaits the Checker Agent |
+| `status:verified-prod` | Checker Agent verified the fix in production and the issue awaits administrator closure |
 | `status:needs-human` | Automation is paused for human intervention |
 
 ### Allowed status transitions
@@ -24,20 +26,28 @@ Agents must use one of these transitions. `ghbridge` rejects other status change
 | --- | --- |
 | `status:needs-triage` | `status:needs-fix` (human-only, directly on GitHub), `status:needs-human` |
 | `status:needs-fix` | `status:in-progress`, `status:needs-human` |
-| `status:in-progress` | `status:in-review`, `status:needs-fix`, `status:needs-human` |
-| `status:in-review` | `status:ready-for-qa`, `status:needs-human` |
-| `status:ready-for-qa` | `status:verified`, `status:needs-fix`, `status:needs-human` |
-| `status:verified` | Terminal; agents cannot transition out |
+| `status:in-progress` | `status:ready-for-qa-dev`, `status:needs-fix`, `status:needs-human` |
+| `status:ready-for-qa-dev` | `status:verified-dev`, `status:needs-fix`, `status:needs-human` |
+| `status:verified-dev` | `status:in-review`, `status:needs-human` |
+| `status:in-review` | `status:in-progress`, `status:ready-for-qa-prod`, `status:needs-human` |
+| `status:ready-for-qa-prod` | `status:verified-prod`, `status:needs-human` |
+| `status:verified-prod` | Terminal; agents cannot transition out |
 | `status:needs-human` | Terminal; agents cannot transition out |
 
 | Label | Rule |
 | --- | --- |
-| `source:muse` | Add when Muse creates the issue. Keep it for the lifetime of the issue. |
+| `source:checker-agent` | Add when the Checker Agent creates the issue. Keep it for the lifetime of the issue. |
 | `app:<project>` | Route the issue to the affected monorepo project, such as `app:web`, `app:api`, or `app:shared`. Adjust the routing label if the affected project changes. |
 | `attempt:1`, `attempt:2` | Count coding-agent claims. No attempt label means zero attempts. Keep only the current attempt label and increment it at claim time. Allow at most two automated attempts. |
 | `manual-only` | Mark high-risk work, including authentication, database, and billing changes. Keep the label and leave the work to a human. |
 
-Only labels defined in this workflow are accepted when creating or updating issues: the seven `status:*` labels, `source:muse`, `app:<project>` with a lowercase project slug, `attempt:1`, `attempt:2`, and `manual-only`. `ghbridge` rejects any other label with `422 invalid_request` before making a GitHub request. If one of these defined labels does not exist in the repository yet, `ghbridge` creates it automatically with the matching workflow color and description before creating or updating the issue.
+Use the nine `status:*` labels and the other labels listed above. Use a lowercase project slug for `app:<project>`. After converting the legacy source label on updates, ghbridge rejects undefined labels with `422 invalid_request` before making a GitHub request. If one of these defined labels does not exist in the repository yet, `ghbridge` creates it automatically with the matching workflow color and description before creating or updating the issue.
+
+Use `source:checker-agent` for new issues. When an update includes the former `source:muse` label, ghbridge replaces it with `source:checker-agent`. Search filters match the labels currently on GitHub, so include both names in separate searches during migration.
+
+For existing issues, ghbridge treats the former `status:awaiting-dev-deploy` as `status:in-progress` when checking transitions. Use `status:in-progress` in new writes. If CI/CD previously used a label filter for Dev deployment, switch to PR events. An issue can be in progress before any code is ready to deploy.
+
+For existing issues, ghbridge interprets `status:ready-for-qa` and `status:verified` as their Dev equivalents when checking transitions. Use the new names in writes and search filters. Rename the two labels on GitHub to include existing issues in searches for `status:ready-for-qa-dev` and `status:verified-dev`.
 
 ## Coordination
 
@@ -47,10 +57,10 @@ Only labels defined in this workflow are accepted when creating or updating issu
 - A single label update preserves status exclusivity. For concurrent workers, serialize the read, eligibility check, and write per issue through the caller or orchestrator. ghbridge accepts label replacement without a precondition on the previous status, so a successful update alone cannot establish which worker won a concurrent claim.
 - Keep repairs within the routed project. For example, scope an `app:web` fix to `apps/web/`. Explain any necessary shared-package changes in the pull request.
 
-## Muse discovers an issue
+## Checker Agent discovers an issue
 
 1. Use `GET /v1/repos/{owner}/{repo}/issues` to look for the fingerprint in open issue bodies. Follow `next_page` until you find a match or reach the end. If a match exists, add the latest findings as a comment and stop. Leave matching issues on human hold untouched. When discovery runs concurrently, serialize the lookup and creation for each fingerprint.
-2. If there is no match, create an issue with the fingerprint, `source:muse`, the appropriate `app:<project>`, and `status:needs-triage` (or omit the status label, since ghbridge defaults new issues to `status:needs-triage`). Do not create issues directly with `status:needs-fix`. For high-risk work, use `status:needs-human` and `manual-only` in place of `status:needs-triage`.
+2. If there is no match, create an issue with the fingerprint, `source:checker-agent`, the appropriate `app:<project>`, and `status:needs-triage` (or omit the status label, since ghbridge defaults new issues to `status:needs-triage`). Do not create issues directly with `status:needs-fix`. For high-risk work, use `status:needs-human` and `manual-only` in place of `status:needs-triage`.
 
 ## Human triage
 
@@ -64,20 +74,26 @@ A human reviews issues in `status:needs-triage`, confirms the scope, and moves t
 
 1. Poll only open issues with `status:needs-fix` and without `manual-only`. Do not claim issues in `status:needs-triage`. If the issue has reached two attempts, move it to `status:needs-human`, comment that the retry budget is exhausted, and stop.
 2. Claim the issue before working on a branch. In one label update, replace `status:needs-fix` with `status:in-progress` and replace any old `attempt:*` with the incremented attempt.
-3. Open a pull request with `Fixes #<issue_number>` in its description. After creation succeeds, replace `status:in-progress` with `status:in-review` and post the pull request URL as an issue comment.
+3. When the fix is ready for Dev, open or update the pull request with `Related issue: #<issue_number>` in its description. This plain reference keeps the issue open through merge and production verification. Post the pull request URL as an issue comment. Keep `status:in-progress` through deployment.
 4. If tests fail, context is missing, or the run times out before handoff, comment with the failure reason. Replace `status:in-progress` with `status:needs-fix` if another automatic attempt is available. Use `status:needs-human` when the retry budget is exhausted or a blocker requires human intervention.
 
-## CI/CD hands off to QA
+## Dev deployment and verification
 
-1. For an issue in `status:in-review`, deploy the associated pull request to Dev and wait for the deployment to pass its health checks.
-2. On the associated issue, post the Dev or preview URL as a comment, then replace `status:in-review` with `status:ready-for-qa`.
+1. Opening or updating the PR triggers CI/CD to deploy the revision to Dev without human review. Check that the linked issue is in `status:in-progress`. Once the latest revision passes health checks, post the Dev or preview URL on the issue and replace `status:in-progress` with `status:ready-for-qa-dev`.
+2. The Checker Agent lists open issues with `?labels=status:ready-for-qa-dev` and uses the URL in the issue comments to reproduce the original scenario and verify the fix.
+3. On success, comment `Dev QA passed (environment: <dev_url>)` and replace `status:ready-for-qa-dev` with `status:verified-dev`.
+4. On failure, comment with the error, HTTP status code if applicable, or reproduction details. Move to `status:needs-fix` if fewer than two attempts have been used. Move to `status:needs-human` if the retry budget is exhausted or a blocker requires human intervention. The next coding agent increments the attempt counter at claim time.
 
-## Muse verifies the fix
+## Human review, merge, and production deployment
 
-1. List issues with `?labels=status:ready-for-qa`. Use the Dev or preview URL from the issue comments to reproduce the original scenario and verify the fix. Post verification comments through `POST /v1/repos/{owner}/{repo}/issues/{number}/comments`.
-2. On success, comment `Muse QA passed (environment: <dev_url>)` and replace `status:ready-for-qa` with `status:verified`.
-3. On failure, comment with the error, HTTP status code if applicable, or observed reproduction details. Replace `status:ready-for-qa` with `status:needs-fix` if fewer than two attempts have been used. Use `status:needs-human` if the retry budget is exhausted or a blocker requires human intervention. The next coding agent increments the attempt counter when it claims the issue.
+1. After `status:verified-dev`, the coding agent requests human review of the verified pull request and replaces `status:verified-dev` with `status:in-review`.
+2. If the reviewer requests changes, the coding agent replaces `status:in-review` with `status:in-progress` before updating the same pull request. Repeat Dev deployment and verification before requesting another review.
+3. After a human approves the verified revision, a human or authorized merge automation may merge it into `master`. Before merging, check the PR description for [closing keywords](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword) and remove any links that would close the issue on merge.
+4. CI/CD confirms that the merged fix is deployed to production and health checks pass. Post the production URL on the issue, then replace `status:in-review` with `status:ready-for-qa-prod`. If deployment or health checks fail, post the failure details and move to `status:needs-human`.
 
-## Merge and close
+## Production verification and closure
 
-After verification, a human or authorized merge automation may merge the pull request. The issue closes through GitHub when the linked pull request is merged into the default branch, or a human closes it manually. Agents must never close issues directly, including through ghbridge's close endpoint. [GitHub closing keywords](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue#linking-a-pull-request-to-an-issue-using-a-keyword)
+1. The Checker Agent lists open issues with `?labels=status:ready-for-qa-prod` and verifies the original scenario again at the production URL in the issue comments.
+2. On success, comment `Production QA passed (environment: <prod_url>)` and replace `status:ready-for-qa-prod` with `status:verified-prod`.
+3. On failure, comment with the observed behavior and reproduction details, then move to `status:needs-human` for an administrator to decide how to proceed.
+4. Once the issue has `status:verified-prod`, an administrator reviews the production results and manually closes the issue as completed on GitHub. Agents must never close workflow issues directly, including through ghbridge's close endpoint.

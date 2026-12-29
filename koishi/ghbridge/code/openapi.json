@@ -180,11 +180,11 @@
           {
             "name": "labels",
             "in": "query",
-            "description": "Comma-separated labels the issue must have.",
+            "description": "Comma-separated labels the issue must have. Use status:in-review for human review, status:ready-for-qa-dev or status:ready-for-qa-prod for QA, and status:verified-prod for administrator closure.",
             "schema": {
               "type": "string"
             },
-            "example": "status:ready-for-qa"
+            "example": "status:ready-for-qa-dev"
           },
           {
             "name": "page",
@@ -457,6 +457,7 @@
     "/v1/repos/{owner}/{repo}/issues/{number}/close": {
       "post": {
         "summary": "Close Issue",
+        "description": "For workflow issues, an administrator closes the issue on GitHub after status:verified-prod. For an open issue with a workflow status, this endpoint returns 422 if the reason is completed and the status is anything other than status:verified-prod.",
         "operationId": "close_issue",
         "security": [
           {
@@ -937,7 +938,7 @@
               "minLength": 1
             },
             "title": "Labels",
-            "description": "Label names to apply to the new issue. Only workflow-defined labels are accepted; undefined labels return 422 before any GitHub request, and missing workflow labels are created automatically. New issues default to status:needs-triage when no status:* label is supplied; status:needs-fix is rejected on creation. Conflicting status:* labels are rejected."
+            "description": "Label names to apply to the new issue. Use source:checker-agent for issues discovered by the Checker Agent. Only workflow-defined labels are accepted; undefined labels return 422 before any GitHub request, and missing workflow labels are created automatically. New issues default to status:needs-triage when no status:* label is supplied; status:needs-fix is rejected on creation. Conflicting status:* labels are rejected."
           }
         },
         "additionalProperties": false,
@@ -986,6 +987,7 @@
           "head",
           "base"
         ],
+        "description": "For workflow issues, use a plain reference such as Related issue: #123 to keep the issue open after merge.",
         "title": "CreatePullRequest"
       },
       "ErrorResult": {
@@ -1043,7 +1045,7 @@
               "minLength": 1
             },
             "title": "Labels",
-            "description": "Replacement label names. Omit to keep the current labels, or send an empty array to clear them. Only workflow-defined labels are accepted; undefined labels return 422 before any GitHub request, and missing workflow labels are created automatically. status:* changes must follow the allowed transitions; status:needs-triage to status:needs-fix is reserved for humans on GitHub."
+            "description": "Replacement label names. Use source:checker-agent for issues discovered by the Checker Agent. Updates convert source:muse to source:checker-agent before validation. Omit to keep the current labels, or send an empty array to clear them. Only workflow-defined labels are accepted; undefined labels return 422 before any GitHub request, and missing workflow labels are created automatically. Keep status:in-progress during Dev deployment. After health checks pass, move to status:ready-for-qa-dev, then status:verified-dev after QA and status:in-review for human review. If changes are requested, return to status:in-progress before updating the PR. After approval, merge and production deployment, move to status:ready-for-qa-prod and then status:verified-prod after production QA. status:* changes must follow the allowed transitions; status:needs-triage to status:needs-fix is reserved for humans on GitHub."
           }
         },
         "additionalProperties": false,

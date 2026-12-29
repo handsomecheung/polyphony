@@ -11,20 +11,18 @@
     }
   },
   "agents": {
-    "muse": {
+    "checker-agent": {
       "token": "{{ tacet://org/Default/DevOps/Koishi/ghbridge/agent-token.muse }}",
       "repositories": {
         "handsomecheung/ck-apps": [
           "create_issue",
           "update_issue",
-          "close_issue",
           "list_issues",
           "create_issue_comment"
         ],
         "handsomecheung/polyphony": [
           "create_issue",
           "update_issue",
-          "close_issue",
           "list_issues",
           "create_issue_comment"
         ]
