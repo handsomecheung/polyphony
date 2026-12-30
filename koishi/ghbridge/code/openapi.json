@@ -303,7 +303,7 @@
     "/v1/repos/{owner}/{repo}/issues/{number}": {
       "patch": {
         "summary": "Update Issue",
-        "description": "When replacing labels, send old_status with the issue status you observed. A mismatch rejects the entire update before any labels are created. Fetch the issue again and recheck eligibility before retrying.",
+        "description": "Send the issue_version from the issue you read, even for title or body edits. A mismatch rejects the entire update before any labels are created. Fetch the issue again and recheck eligibility before retrying.",
         "operationId": "update_issue",
         "security": [
           {
@@ -395,7 +395,7 @@
             }
           },
           "409": {
-            "description": "status_conflict. The current issue status differs from old_status. details.current_status contains the current status or null when the issue has no status.",
+            "description": "issue_conflict. The issue version differs from the supplied issue_version. Read the issue again before preparing another update.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1026,26 +1026,15 @@
         ],
         "title": "ErrorResult"
       },
+      "IssueVersion": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "Opaque value for this repository and issue number. It reflects the title, body, state, state reason and all label names. Label order and comments do not affect it."
+      },
       "IssuePatch": {
         "properties": {
-          "old_status": {
-            "type": ["string", "null"],
-            "enum": [
-              "status:needs-triage",
-              "status:needs-fix",
-              "status:in-progress",
-              "status:ready-for-qa-dev",
-              "status:verified-dev",
-              "status:in-review",
-              "status:ready-for-qa-prod",
-              "status:verified-prod",
-              "status:needs-human",
-              "status:awaiting-dev-deploy",
-              "status:ready-for-qa",
-              "status:verified",
-              null
-            ],
-            "description": "Required with labels, including an empty array. Use null for an issue without a status. Legacy names match their current equivalents. Optional for title or body edits, which also check the status when supplied."
+          "issue_version": {
+            "$ref": "#/components/schemas/IssueVersion"
           },
           "title": {
             "type": "string",
@@ -1070,9 +1059,7 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "dependentRequired": {
-          "labels": ["old_status"]
-        },
+        "required": ["issue_version"],
         "anyOf": [
           {"required": ["title"]},
           {"required": ["body"]},
@@ -1082,6 +1069,9 @@
       },
       "IssueResult": {
         "properties": {
+          "issue_version": {
+            "$ref": "#/components/schemas/IssueVersion"
+          },
           "repository": {
             "type": "string",
             "title": "Repository"
@@ -1137,7 +1127,8 @@
           "state",
           "kind",
           "state_reason",
-          "labels"
+          "labels",
+          "issue_version"
         ],
         "title": "IssueResult"
       },
@@ -1197,6 +1188,9 @@
       },
       "ListedIssue": {
         "properties": {
+          "issue_version": {
+            "$ref": "#/components/schemas/IssueVersion"
+          },
           "repository": {
             "type": "string",
             "title": "Repository"
@@ -1260,7 +1254,8 @@
           "kind",
           "state_reason",
           "labels",
-          "body"
+          "body",
+          "issue_version"
         ],
         "title": "Listed Issue"
       },

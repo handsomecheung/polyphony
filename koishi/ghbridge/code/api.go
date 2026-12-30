@@ -307,14 +307,10 @@ func parsePayload(body io.Reader, operation string) (map[string]any, *bridgeErro
 		allowed = append(allowed, "labels")
 		payload["body"] = ""
 	case updateIssue:
-		allowed = append(allowed, "labels", "old_status")
-		required = nil
-		_, hasOldStatus := raw["old_status"]
-		if len(raw) == 0 || (len(raw) == 1 && hasOldStatus) {
+		allowed = append(allowed, "labels", "issue_version")
+		required = []string{"issue_version"}
+		if len(raw) == 1 && raw["issue_version"] != nil {
 			return nil, invalid("body", "value_error")
-		}
-		if _, hasLabels := raw["labels"]; hasLabels {
-			required = []string{"old_status"}
 		}
 	case closeIssue:
 		required, allowed = []string{"reason"}, []string{"reason"}
@@ -357,18 +353,13 @@ func parsePayload(body io.Reader, operation string) (map[string]any, *bridgeErro
 			continue
 		}
 		var value *string
-		if field == "old_status" && bytes.Equal(rawValue, []byte("null")) {
-			payload[field] = ""
-			continue
-		}
 		if json.Unmarshal(rawValue, &value) != nil || value == nil {
 			return nil, invalid(path, "string_type")
 		}
 		switch field {
-		case "old_status":
-			*value = canonicalStatus(*value)
-			if !slices.Contains(validStatuses, *value) {
-				return nil, invalid("body.old_status", "invalid_status_label")
+		case "issue_version":
+			if len(*value) != 64 || strings.Trim(*value, "0123456789abcdef") != "" {
+				return nil, invalid(path, "string_pattern_mismatch")
 			}
 		case "title":
 			*value = strings.TrimSpace(*value)

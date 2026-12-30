@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -237,6 +238,41 @@ func (label *gitHubLabel) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*labelObject)(label))
 }
 
+func (resource gitHubResource) labelNames() []string {
+	names := make([]string, len(resource.Labels))
+	for i, label := range resource.Labels {
+		names[i] = label.Name
+	}
+	return names
+}
+
+// Bind the version to the issue and its observed values. Comments and label
+// order can change independently of the fields an update depends on.
+func (resource gitHubResource) issueVersion(repo string) string {
+	labels := resource.labelNames()
+	slices.Sort(labels)
+	snapshot := struct {
+		Repository  string
+		Number      int64
+		Title       *string
+		Body        *string
+		State       string
+		StateReason *string
+		Labels      []string
+	}{
+		Repository:  repo,
+		Number:      resource.Number,
+		Title:       resource.Title,
+		Body:        resource.Body,
+		State:       resource.State,
+		StateReason: resource.StateReason,
+		Labels:      labels,
+	}
+	// The snapshot contains only JSON-compatible scalar values and strings.
+	data, _ := json.Marshal(snapshot)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 func (resource gitHubResource) result(repo string, pull, write bool) (map[string]any, *bridgeError) {
 	if resource.Number <= 0 || resource.URL == "" || resource.Title == nil || resource.State == "" {
 		return nil, upstreamFailure(write)
@@ -254,11 +290,8 @@ func (resource gitHubResource) result(repo string, pull, write bool) (map[string
 	} else {
 		result["kind"] = "issue"
 		result["state_reason"] = resource.StateReason
-		labels := make([]string, len(resource.Labels))
-		for i, label := range resource.Labels {
-			labels[i] = label.Name
-		}
-		result["labels"] = labels
+		result["labels"] = resource.labelNames()
+		result["issue_version"] = resource.issueVersion(repo)
 	}
 	return result, nil
 }
@@ -414,31 +447,25 @@ func (g *gitHub) changeIssue(ctx context.Context, repo string, spec repository, 
 	if problem != nil {
 		return nil, problem
 	}
-	previous := currentStatusLabel(current.Labels)
 	if payload["state"] == "closed" {
 		if current.State == "closed" {
 			return current.result(repo, false, false)
 		}
 		if payload["state_reason"] == "completed" {
-			if slices.Contains(validStatuses, previous) && previous != statusVerifiedProd {
+			status := currentStatusLabel(current.Labels)
+			if status != "" && status != statusVerifiedProd {
 				return nil, failure(422, "invalid_request",
 					"An issue in the label workflow must reach status:verified-prod before it can be closed as completed.")
 			}
 		}
-	}
-	if expected, ok := payload["old_status"].(string); ok {
-		delete(payload, "old_status")
-		if expected != previous {
-			problem := failure(http.StatusConflict, "status_conflict", "The issue status differs from old_status. Fetch the issue again before retrying.")
-			problem.details = map[string]any{"current_status": nil}
-			if previous != "" {
-				problem.details["current_status"] = previous
-			}
-			return nil, problem
+	} else {
+		if payload["issue_version"] != current.issueVersion(repo) {
+			return nil, failure(http.StatusConflict, "issue_conflict", "The issue differs from the supplied issue_version. Fetch the issue again before retrying.")
 		}
+		delete(payload, "issue_version")
 	}
 	if labels, ok := payload["labels"].([]string); ok {
-		validated, problem := validateUpdateStatus(labels, previous)
+		validated, problem := validateUpdateStatus(labels, current)
 		if problem != nil {
 			return nil, problem
 		}
