@@ -128,7 +128,7 @@ Runs via `docker-compose` on each node. Polls every 120 seconds, mounts `/var/ru
 
 ### Secret Management: Vaultwarden + Tacet
 
-Vaultwarden (`vaultwarden/server:latest`) is the cluster's secret backend, deployed in the `default-vaultwarden` namespace with a strict NetworkPolicy that blocks all pod egress. Tacet resolves passwords, custom fields, and attachments from the vault. Build and deployment tooling uses `tacet-wrapper read` for individual values and `tacet-wrapper inject` for template placeholders:
+Vaultwarden (`vaultwarden/server:latest`) is the cluster's secret backend, deployed in the `default-vaultwarden` namespace with a strict NetworkPolicy that blocks all pod egress. [Tacet](https://github.com/handsomecheung/tacet) resolves passwords, custom fields, and attachments from the vault. Build and deployment tooling uses `tacet-wrapper read` for individual values and `tacet-wrapper inject` for template placeholders:
 
 Use explicit organization and collection paths: `tacet://org/<organization>/<collection-path>/<item-name>/<selector>`. The examples below use organization `Default` and collection `DevOps/Koishi`; replace `item-name` and the selector with the target item and its password, custom field, or attachment. Wildcard URI lookup is being removed; specify the full path for every reference.
 
