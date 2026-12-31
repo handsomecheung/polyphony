@@ -289,6 +289,9 @@ func TestAgentDocsListsAPIs(t *testing.T) {
 	if !strings.Contains(body, "?subdir=agents") {
 		t.Fatalf("docs body does not include a subdir example")
 	}
+	if !strings.Contains(body, "prefix_timestamp") {
+		t.Fatalf("docs body does not mention prefix_timestamp")
+	}
 }
 
 func TestAgentRoutesRespectEnabled(t *testing.T) {
@@ -429,8 +432,8 @@ func TestAPIUploadWritesFileWithoutURLs(t *testing.T) {
 		t.Fatalf("response = %+v", response)
 	}
 	filename := response.Files[0]
-	if !strings.HasPrefix(filename, "forma/") || !timestampedFilenamePattern.MatchString(strings.TrimPrefix(filename, "forma/")) || !strings.HasSuffix(filename, "_My_Report.txt") {
-		t.Fatalf("unexpected saved filename %q", filename)
+	if filename != "forma/My_Report.txt" {
+		t.Fatalf("unexpected saved filename %q, want %q", filename, "forma/My_Report.txt")
 	}
 
 	data, err := os.ReadFile(filepath.Join(uploadDir, filepath.FromSlash(filename)))
@@ -442,6 +445,59 @@ func TestAPIUploadWritesFileWithoutURLs(t *testing.T) {
 	}
 }
 
+func TestAPIUploadPrefixTimestampQueryParam(t *testing.T) {
+	cases := []struct {
+		name       string
+		query      string
+		wantStatus int
+		wantPrefix bool
+	}{
+		{name: "omitted defaults to false", query: "", wantStatus: http.StatusOK, wantPrefix: false},
+		{name: "explicit false", query: "?prefix_timestamp=false", wantStatus: http.StatusOK, wantPrefix: false},
+		{name: "explicit true", query: "?prefix_timestamp=true", wantStatus: http.StatusOK, wantPrefix: true},
+		{name: "case insensitive true", query: "?prefix_timestamp=TRUE", wantStatus: http.StatusOK, wantPrefix: true},
+		{name: "invalid value", query: "?prefix_timestamp=yes", wantStatus: http.StatusBadRequest},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			uploadDir := t.TempDir()
+			cfg := config{
+				uploadDir: uploadDir,
+				apiToken:  "agent-token",
+			}
+
+			req := newUploadRequest(t, agentFilesAPIPath+tc.query, "file", "report.txt", "hello")
+			req.Header.Set("Authorization", "Bearer agent-token")
+			recorder := httptest.NewRecorder()
+			handleAPIUpload(cfg).ServeHTTP(recorder, req)
+
+			if recorder.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", recorder.Code, tc.wantStatus, recorder.Body.String())
+			}
+			if tc.wantStatus != http.StatusOK {
+				return
+			}
+
+			var response uploadResponse
+			if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if len(response.Files) != 1 {
+				t.Fatalf("response = %+v", response)
+			}
+			filename := response.Files[0]
+			if tc.wantPrefix {
+				if !timestampedFilenamePattern.MatchString(filename) || !strings.HasSuffix(filename, "_report.txt") {
+					t.Fatalf("unexpected prefixed filename %q", filename)
+				}
+			} else if filename != "report.txt" {
+				t.Fatalf("filename = %q, want %q", filename, "report.txt")
+			}
+		})
+	}
+}
+
 func TestAPIUploadAcceptsMultipleFiles(t *testing.T) {
 	uploadDir := t.TempDir()
 	cfg := config{
@@ -449,7 +505,7 @@ func TestAPIUploadAcceptsMultipleFiles(t *testing.T) {
 		apiToken:  "agent-token",
 	}
 
-	req := newUploadRequestWithFiles(t, agentFilesAPIPath, []uploadTestFile{
+	req := newUploadRequestWithFiles(t, agentFilesAPIPath+"?prefix_timestamp=true", []uploadTestFile{
 		{field: "file", filename: "first report.txt", content: "first"},
 		{field: "file", filename: "second.txt", content: "second"},
 	})

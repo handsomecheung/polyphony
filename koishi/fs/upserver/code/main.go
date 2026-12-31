@@ -83,18 +83,19 @@ var agentAPIDocs = []agentAPIDoc{
 	{
 		Method:      "POST",
 		Path:        agentFilesAPIPath,
-		Description: "Upload one or more files in a single multipart/form-data request. Saved filenames are prefixed with a Tokyo local (JST, UTC+9) datetime (YYYYMMDD-HHMMSS_) and saved relative file paths are returned without URLs.",
+		Description: "Upload one or more files in a single multipart/form-data request. Saved relative file paths are returned without URLs. Set prefix_timestamp=true to prefix saved filenames with a Tokyo local (JST, UTC+9) datetime (YYYYMMDD-HHMMSS_); defaults to false.",
 		Auth:        "Authorization: Bearer <UPSERVER_AGENTUP_API_TOKEN>",
 		ContentType: "multipart/form-data",
 		Parameters: []agentAPIParameter{
 			{Name: "file", Location: "form field", Required: "yes", Description: "File to upload. Repeat the field to upload multiple files in one request."},
 			{Name: "subdir", Location: "query", Required: "no", Description: "Optional upload subdirectory relative to the upload directory. Example: ?subdir=agents"},
+			{Name: "prefix_timestamp", Location: "query", Required: "no", Description: "Optional boolean (true or false, default false). When true, prefix saved filenames with Tokyo local (JST, UTC+9) datetime (YYYYMMDD-HHMMSS_). Example: ?prefix_timestamp=true"},
 		},
 		Response: `{
   "status": "success",
   "files": [
-    "agents/20261226-193000_report.pdf",
-    "agents/20261226-193000_notes.txt"
+    "agents/report.pdf",
+    "agents/notes.txt"
   ]
 }`,
 		Examples: []agentAPIExample{
@@ -108,6 +109,12 @@ var agentAPIDocs = []agentAPIDoc{
 			{
 				Title: "Upload to a subdirectory using the subdir query argument",
 				Command: `curl -fsS -X POST "https://<host>/agent/api/v1/files?subdir=agents" \
+  -H "Authorization: Bearer ${UPSERVER_AGENTUP_API_TOKEN}" \
+  -F "file=@report.pdf"`,
+			},
+			{
+				Title: "Upload with a JST timestamp filename prefix",
+				Command: `curl -fsS -X POST "https://<host>/agent/api/v1/files?subdir=agents&prefix_timestamp=true" \
   -H "Authorization: Bearer ${UPSERVER_AGENTUP_API_TOKEN}" \
   -F "file=@report.pdf"`,
 			},
@@ -360,13 +367,28 @@ func handleAPIUpload(cfg config) http.HandlerFunc {
 		}
 		apiCfg := cfg
 		apiCfg.showURL = false
-		uploadFiles(w, r, apiCfg, true)
+		uploadFiles(w, r, apiCfg)
 	}
 }
 
 func handleUpload(cfg config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		uploadFiles(w, r, cfg, false)
+		uploadFiles(w, r, cfg)
+	}
+}
+
+func parseBoolQueryParam(r *http.Request, name string) (bool, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return false, nil
+	}
+	switch strings.ToLower(raw) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, errors.New("Invalid " + name)
 	}
 }
 
@@ -378,7 +400,13 @@ func timestampedFilename(timestamp, filename string) string {
 	return timestamp + "_" + filename
 }
 
-func uploadFiles(w http.ResponseWriter, r *http.Request, cfg config, prefixTimestamp bool) {
+func uploadFiles(w http.ResponseWriter, r *http.Request, cfg config) {
+	prefixTimestamp, err := parseBoolQueryParam(r, "prefix_timestamp")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "No file part")

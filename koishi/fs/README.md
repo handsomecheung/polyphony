@@ -88,9 +88,9 @@ streamed directly to disk.
 |---|---|---|
 | `GET` | `/ok` | Health probe, returns `OK` |
 | `GET` | `/` | Upload page (`templates/upload.html`) |
-| `POST` | `/` | Upload one or more files via multipart field `file`, optional `?subdir=<path>` |
+| `POST` | `/` | Upload one or more files via multipart field `file`, optional `?subdir=<path>` and `?prefix_timestamp=true|false` (default `false`) |
 | `GET` | `/agent/docs` | Agent API documentation (HTML) for all APIs under `/agent/api/` |
-| `POST` | `/agent/api/v1/files` | Agent API upload (one or more files); requires `Authorization: Bearer <UPSERVER_AGENTUP_API_TOKEN>` when enabled, otherwise same multipart contract as `/` plus Tokyo local (JST, UTC+9) datetime filename prefix |
+| `POST` | `/agent/api/v1/files` | Agent API upload (one or more files); requires `Authorization: Bearer <UPSERVER_AGENTUP_API_TOKEN>` when enabled, otherwise same multipart contract as `/` (no `urls` in response) |
 | `GET` | `/static/<path>` | Serves embedded static assets (`default.css`) |
 
 The server exits at startup if `SHOW_URL`, `UPSERVER_PAGEUP_ENABLED`, or
@@ -103,10 +103,11 @@ or empty. When enabled is `false`, the token variable is optional.
 `POST /agent/api/v1/files` is intended for programmatic clients such as AI
 agents that run on the public internet. It accepts the same multipart payload
 (`file` field, repeatable to upload multiple files in one request, optional
-`?subdir=<path>`) and always returns JSON containing only `status` and `files`
-(no `urls` field, regardless of `SHOW_URL`). Saved agent API filenames are
-prefixed with the Tokyo local (JST, UTC+9) datetime in `YYYYMMDD-HHMMSS_` format (for example
-`agents/20261226-193000_report.pdf`). Requests without a matching
+`?subdir=<path>` and `?prefix_timestamp=true|false`, defaulting to `false`) and
+always returns JSON containing only `status` and `files` (no `urls` field,
+regardless of `SHOW_URL`). When `prefix_timestamp=true`, saved filenames are
+prefixed with the Tokyo local (JST, UTC+9) datetime in `YYYYMMDD-HHMMSS_` format
+(for example `agents/20261226-193000_report.pdf`). Requests without a matching
 `Authorization: Bearer <token>` header receive `401` JSON and
 `WWW-Authenticate: Bearer`. The agent routes are only registered when
 `UPSERVER_AGENTUP_ENABLED=true`.
@@ -144,9 +145,9 @@ Validation rules:
   with `400`.
 - Uploading to the root directory and any non-escaping subdirectory is allowed.
 - Filenames are sanitized to ASCII letters, digits, `.`, `_`, and `-`, with
-  whitespace runs collapsed to `_`; empty sanitized names are skipped. Agent API
-  uploads additionally prefix the sanitized name with the Tokyo local (JST, UTC+9) `YYYYMMDD-HHMMSS_`
-  datetime.
+  whitespace runs collapsed to `_`; empty sanitized names are skipped. When
+  `?prefix_timestamp=true` is passed, the sanitized name is additionally
+  prefixed with the Tokyo local (JST, UTC+9) `YYYYMMDD-HHMMSS_` datetime.
 - Success response for `POST /`: `{"status":"success","files":[...]}` plus, when
   `SHOW_URL=true`, `"urls":["<ROOT_URL>/<relative-path>", ...]`. The agent API
   returns only `status` and `files` and never includes `urls`.
