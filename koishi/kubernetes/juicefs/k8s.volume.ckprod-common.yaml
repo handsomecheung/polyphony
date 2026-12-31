@@ -1,0 +1,38 @@
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: ckprod-common
+spec:
+  capacity:
+    storage: 1Ti
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: ck-prod
+    name: ckprod-common
+  mountOptions:
+    - backup-meta=0
+    - cache-dir=/var/jfsCache
+    - cache-size=10240
+  csi:
+    driver: csi.juicefs.com
+    volumeHandle: ckprod-common
+    nodePublishSecretRef:
+      name: juicefs-files
+      namespace: juicefs-system
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ckprod-common
+  namespace: ck-prod
+spec:
+  storageClassName: ""
+  volumeName: ckprod-common
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Ti

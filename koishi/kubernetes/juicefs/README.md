@@ -5,9 +5,11 @@ the `juicefs` database on Aiven for PostgreSQL. Deploy JuiceFS before
 deploying OpenList separately.
 
 The CSI driver, configuration, credentials and format job run in `juicefs-system`.
-[k8s.volume.yaml](k8s.volume.yaml) binds the PV to `default/juicefs-files`
-for OpenList at `/mnt/juicefs`. The PV references the `juicefs-files` Secret
-in `juicefs-system`.
+Both static PVs share the `koishi-files` volume and reference the
+`juicefs-files` Secret in `juicefs-system`:
+
+- [k8s.volume.juicefs-files.yaml](k8s.volume.juicefs-files.yaml) binds to `default/juicefs-files` (used by OpenList at `/mnt/juicefs-files`).
+- [k8s.volume.ckprod-common.yaml](k8s.volume.ckprod-common.yaml) binds to `ck-prod/ckprod-common` (used by `upserver` in `ck-prod`).
 
 ## Configuration
 
@@ -41,7 +43,7 @@ of the `Default` organization.
 |--------------------------------|---------------------|---------------------------------------------------------------------------|
 | `aiven.koishi.pg-juicefs`      | `service-uri`       | `postgres://USER:PASSWORD@HOST:PORT/juicefs` with URL-encoded credentials |
 | `aiven.koishi.pg-juicefs`      | `ca.pem`            | Aiven project CA certificate attachment                                   |
-| `cloudflare.r2.koishi-juicefs` | `account-id`        | Cloudflare account ID                                                     |
+| `cloudflare.r2`                | `account-id`        | Cloudflare account ID                                                     |
 | `cloudflare.r2.koishi-juicefs` | `access-key`        | R2 access key ID                                                          |
 | `cloudflare.r2.koishi-juicefs` | `secret-key`        | R2 secret access key                                                      |
 | `koishi-juicefs`               | `rsa-passphrase`    | Separate random hex passphrase                                            |

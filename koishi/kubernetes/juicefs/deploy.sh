@@ -29,6 +29,9 @@ if ! kubectl -n juicefs-system wait --for=condition=complete --timeout=330s "$jo
     exit 1
 fi
 
-my-k8s-deploy --file=k8s.volume.yaml
+my-k8s-deploy --file=k8s.volume.ckprod-common.yaml
+kubectl -n ck-prod wait --for=jsonpath='{.status.phase}'=Bound pvc/ckprod-common --timeout=120s
+
+my-k8s-deploy --file=k8s.volume.juicefs-files.yaml
 kubectl -n default wait --for=jsonpath='{.status.phase}'=Bound pvc/juicefs-files --timeout=120s
 ../../media/openlist/deploy.sh
