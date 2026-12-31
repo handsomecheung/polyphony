@@ -52,6 +52,7 @@ spec:
             - name: temp
               mountPath: /opt/openlist/data/temp
             - name: juicefs-files
+              subPath: warehouse
               mountPath: /mnt/juicefs-files
               mountPropagation: HostToContainer
             - name: user-data-music
