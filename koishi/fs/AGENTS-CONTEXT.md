@@ -13,7 +13,7 @@ The folder contains two Go applications and their Kubernetes definitions:
   Dockerfile).
 - `downserver/` — Go static file server (`main.go`, scratch Dockerfile).
 - `upserver/k8s.app*.yaml` and `downserver/k8s.app*.yaml` — manifests for five
-  workloads (`fs-upserver`, `fs-upserver-cksns`, `fs-downserver`,
+  workloads (`default/fs-upserver`, `ck-prod/upserver`, `fs-downserver`,
   `fs-downserver-cksns`, `fs-downserver-private`).
 - `deploy.sh`, `upserver/deploy.sh`, `downserver/deploy.sh`, `upserver/build.sh`,
   `downserver/build.sh` — deployment and build helpers.
@@ -30,14 +30,10 @@ The folder contains two Go applications and their Kubernetes definitions:
   `/data/default` (only the default upload directory), while
   `fs-downserver-cksns` roots at `/data`, exposing `/cksns` as the top-level
   directory.
-- `fs-downserver-cksns` and `fs-upserver-cksns` intentionally share the host
-  path `/mnt/runtime-data-app/commondata/downserver/cksns`. If you move one,
-  move the other and update `ROOT_URL` (`.../cksns`) in
-  `upserver/k8s.app.cksns.yaml` to match.
-- Upload restrictions in `fs-upserver-cksns` (`UPSERVER_ALLOWED_ROOT=false`,
-  `UPSERVER_ALLOWED_SUBDIRS=pawwriting,forma`) are intentional; do not widen
-  them without a request. If upload subdirectories change, keep the dropdown
-  allowlist and the downserver exposure consistent.
+- `ck-prod/upserver` (`upserver/k8s.app.ckprod.yaml`) uses PVC `ckprod-common`
+  (`subPath: warehouse/upserver` mounted at `/files`) and sets `ROOT_URL` to
+  `https://downserver.<domainc>`.
+- Uploads to the root directory and any non-escaping subdirectory are allowed.
 - Keep the health endpoints intact: `/ok` for upserver probes and `/ping` for
   downserver probes.
 
@@ -50,22 +46,26 @@ The folder contains two Go applications and their Kubernetes definitions:
 - Uploads are streamed through `multipart.Reader` directly to disk; avoid
   `ParseMultipartForm` (memory/temp-file usage breaks under the scratch image
   and large uploads).
-- Keep the upload validation semantics: `..` segments rejected, root and
-  subdirectory allowlists enforced, filenames sanitized before writing, and
-  target paths verified to remain inside `UPSERVER_UPLOAD_DIR`.
+- Keep the upload validation semantics: `..` segments rejected, filenames
+  sanitized before writing, and target paths verified to remain inside
+  `UPSERVER_UPLOAD_DIR`.
 - `POST /agent/api/v1/files` must stay Bearer-token authenticated with
   constant-time comparison, accept multiple `file` parts in one request,
   prefix saved filenames with the UTC `YYYYMMDD-HHMMSS_` datetime, and omit the
   `urls` field from responses even when `SHOW_URL=true`.
   `GET /agent/docs` serves HTML documentation for all APIs under `/agent/api/`.
+  `UPSERVER_PAGEUP_ENABLED` (true/false) is required at startup with no default;
+  when false, `GET /` and `POST /` return 404.
   `UPSERVER_AGENTUP_ENABLED` (true/false) is required at startup with no
   default; `UPSERVER_AGENTUP_API_TOKEN` is required non-empty only when enabled
-  is true. Both agent routes are registered only when enabled is true. Only
-  `fs-upserver` enables them; `fs-upserver-cksns` sets enabled=false. The public
-  `Ingress` `fs-upserver-upload-api` routes `/agent/` on `p.<domainx>`, bypasses
-  browser Basic Auth, and relies on the app-level token for API calls, the IP
-  filter, and the size limit. Read the token from Vaultwarden via
-  `{{ tacet://org/Default/DevOps/Koishi/upserver.agent-upload-api/token }}`.
+  is true. Both agent routes are registered only when enabled is true. Both
+  `default/fs-upserver` and `ck-prod/upserver` enable them. Their dedicated
+  upload-api `Ingress` resources (`fs-upserver-upload-api` on `p.<domainx>` and
+  `upserver-upload-api` on `upserver.<domainc>`) route `/agent/`, bypass browser
+  Basic Auth/SSO, and rely on the app-level token for API calls, the IP filter,
+  and the size limit. Read tokens from Vaultwarden via
+  `{{ tacet://org/Default/DevOps/Koishi/upserver.agent-upload-api/token }}` and
+  `{{ tacet://org/Default/DevOps/Koishi/CK/Prod/upserver-ckprod.agent-upload-api/token }}`.
 - Both Dockerfiles build with `CGO_ENABLED=0` and produce scratch images. Any
   new runtime files (CA certs, assets) must be copied into the final stage or
   embedded.
@@ -80,8 +80,9 @@ The folder contains two Go applications and their Kubernetes definitions:
   non-root. Keep the Dockerfile `USER 1000:1000` and manifest `securityContext`
   consistent, and use a port above 1024.
 - `fs-upserver` is protected by Basic Auth (`upserverbasicauth` middleware) and a
-  2 GB Traefik request body buffer (`fsupserversizelimit`). `fs-upserver-cksns`
-  uses SSO on the main ingress (the `home4p` host bypasses SSO by design).
+  2 GB Traefik request body buffer (`fsupserversizelimit`). `ck-prod/upserver`
+  uses `sso-domainc` on its main ingress and bypasses SSO on `/agent/` via
+  `upserver-upload-api`.
 - `fs-downserver` and `fs-downserver-private` disable listing;
   `fs-downserver-cksns` enables it. Do not enable listing on public ingress
   hosts without explicit approval.
@@ -105,7 +106,7 @@ cd downserver && go vet main.go && go build main.go
 
 # Run upserver locally
 cd upserver/code
-UPSERVER_PUBLIC_ADDR=127.0.0.1:8080 UPSERVER_UPLOAD_DIR=/tmp/upserver-files UPSERVER_AGENTUP_ENABLED=false go run .
+UPSERVER_PUBLIC_ADDR=127.0.0.1:8080 UPSERVER_UPLOAD_DIR=/tmp/upserver-files SHOW_URL=false UPSERVER_PAGEUP_ENABLED=true UPSERVER_AGENTUP_ENABLED=false go run .
 ```
 
 When testing `upserver`, set `UPSERVER_UPLOAD_DIR` to a writable temporary path

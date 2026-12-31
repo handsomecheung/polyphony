@@ -88,8 +88,16 @@ func TestLoadConfigRequiresAgentUploadEnv(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			preserveEnv(t, "SHOW_URL")
+			preserveEnv(t, "UPSERVER_PAGEUP_ENABLED")
 			preserveEnv(t, "UPSERVER_AGENTUP_ENABLED")
 			preserveEnv(t, "UPSERVER_AGENTUP_API_TOKEN")
+			if err := os.Setenv("SHOW_URL", "false"); err != nil {
+				t.Fatalf("set SHOW_URL: %v", err)
+			}
+			if err := os.Setenv("UPSERVER_PAGEUP_ENABLED", "true"); err != nil {
+				t.Fatalf("set UPSERVER_PAGEUP_ENABLED: %v", err)
+			}
 			if err := os.Unsetenv("UPSERVER_AGENTUP_ENABLED"); err != nil {
 				t.Fatalf("unset enabled: %v", err)
 			}
@@ -121,6 +129,139 @@ func TestLoadConfigRequiresAgentUploadEnv(t *testing.T) {
 				t.Fatalf("apiEnabled=%t apiToken=%q, want %t %q", cfg.apiEnabled, cfg.apiToken, tc.wantEnabled, tc.wantToken)
 			}
 		})
+	}
+}
+
+func TestLoadConfigRequiresShowURL(t *testing.T) {
+	cases := []struct {
+		name        string
+		setShowURL  bool
+		showURL     string
+		wantErr     bool
+		wantShowURL bool
+	}{
+		{name: "missing", wantErr: true},
+		{name: "empty", setShowURL: true, showURL: "  ", wantErr: true},
+		{name: "invalid", setShowURL: true, showURL: "yes", wantErr: true},
+		{name: "false", setShowURL: true, showURL: "false", wantShowURL: false},
+		{name: "true case-insensitive", setShowURL: true, showURL: " TRUE ", wantShowURL: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			preserveEnv(t, "SHOW_URL")
+			preserveEnv(t, "UPSERVER_PAGEUP_ENABLED")
+			preserveEnv(t, "UPSERVER_AGENTUP_ENABLED")
+			if err := os.Setenv("UPSERVER_PAGEUP_ENABLED", "true"); err != nil {
+				t.Fatalf("set UPSERVER_PAGEUP_ENABLED: %v", err)
+			}
+			if err := os.Setenv("UPSERVER_AGENTUP_ENABLED", "false"); err != nil {
+				t.Fatalf("set enabled: %v", err)
+			}
+			if err := os.Unsetenv("SHOW_URL"); err != nil {
+				t.Fatalf("unset SHOW_URL: %v", err)
+			}
+			if tc.setShowURL {
+				if err := os.Setenv("SHOW_URL", tc.showURL); err != nil {
+					t.Fatalf("set SHOW_URL: %v", err)
+				}
+			}
+
+			cfg, err := loadConfig()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("loadConfig() succeeded, want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadConfig() error: %v", err)
+			}
+			if cfg.showURL != tc.wantShowURL {
+				t.Fatalf("showURL=%t, want %t", cfg.showURL, tc.wantShowURL)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRequiresPageUploadEnv(t *testing.T) {
+	cases := []struct {
+		name            string
+		setPageEnabled  bool
+		pageEnabled     string
+		wantErr         bool
+		wantPageEnabled bool
+	}{
+		{name: "missing", wantErr: true},
+		{name: "empty", setPageEnabled: true, pageEnabled: "  ", wantErr: true},
+		{name: "invalid", setPageEnabled: true, pageEnabled: "yes", wantErr: true},
+		{name: "false", setPageEnabled: true, pageEnabled: "false", wantPageEnabled: false},
+		{name: "true case-insensitive", setPageEnabled: true, pageEnabled: " TRUE ", wantPageEnabled: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			preserveEnv(t, "SHOW_URL")
+			preserveEnv(t, "UPSERVER_PAGEUP_ENABLED")
+			preserveEnv(t, "UPSERVER_AGENTUP_ENABLED")
+			if err := os.Setenv("SHOW_URL", "false"); err != nil {
+				t.Fatalf("set SHOW_URL: %v", err)
+			}
+			if err := os.Setenv("UPSERVER_AGENTUP_ENABLED", "false"); err != nil {
+				t.Fatalf("set enabled: %v", err)
+			}
+			if err := os.Unsetenv("UPSERVER_PAGEUP_ENABLED"); err != nil {
+				t.Fatalf("unset UPSERVER_PAGEUP_ENABLED: %v", err)
+			}
+			if tc.setPageEnabled {
+				if err := os.Setenv("UPSERVER_PAGEUP_ENABLED", tc.pageEnabled); err != nil {
+					t.Fatalf("set UPSERVER_PAGEUP_ENABLED: %v", err)
+				}
+			}
+
+			cfg, err := loadConfig()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("loadConfig() succeeded, want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loadConfig() error: %v", err)
+			}
+			if cfg.pageEnabled != tc.wantPageEnabled {
+				t.Fatalf("pageEnabled=%t, want %t", cfg.pageEnabled, tc.wantPageEnabled)
+			}
+		})
+	}
+}
+
+func TestPageRoutesRespectEnabled(t *testing.T) {
+	staticRoot, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		t.Fatalf("prepare static assets: %v", err)
+	}
+
+	disabled := newMux(config{uploadDir: t.TempDir(), pageEnabled: false}, staticRoot)
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/"},
+		{method: http.MethodPost, path: "/"},
+	} {
+		recorder := httptest.NewRecorder()
+		disabled.ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, nil))
+		if recorder.Code != http.StatusNotFound {
+			t.Fatalf("%s %s with page disabled: status = %d, want %d", tc.method, tc.path, recorder.Code, http.StatusNotFound)
+		}
+	}
+
+	enabled := newMux(config{uploadDir: t.TempDir(), pageEnabled: true}, staticRoot)
+	recorder := httptest.NewRecorder()
+	enabled.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET / with page enabled: status = %d, want %d", recorder.Code, http.StatusOK)
 	}
 }
 
@@ -164,7 +305,7 @@ func TestAgentRoutesRespectEnabled(t *testing.T) {
 		}
 	}
 
-	enabled := newMux(config{uploadDir: t.TempDir(), allowedRoot: true, apiEnabled: true, apiToken: "agent-token"}, staticRoot)
+	enabled := newMux(config{uploadDir: t.TempDir(), apiEnabled: true, apiToken: "agent-token"}, staticRoot)
 	recorder := httptest.NewRecorder()
 	enabled.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, agentDocsPath, nil))
 	if recorder.Code != http.StatusOK {
@@ -254,12 +395,10 @@ func TestTimestampedFilename(t *testing.T) {
 func TestAPIUploadWritesFileWithoutURLs(t *testing.T) {
 	uploadDir := t.TempDir()
 	cfg := config{
-		uploadDir:      uploadDir,
-		showURL:        true,
-		rootURL:        "https://downserver.example/cksns",
-		allowedSubdirs: []string{"forma"},
-		allowedRoot:    false,
-		apiToken:       "agent-token",
+		uploadDir: uploadDir,
+		showURL:   true,
+		rootURL:   "https://downserver.example/cksns",
+		apiToken:  "agent-token",
 	}
 
 	req := newUploadRequest(t, agentFilesAPIPath+"?subdir=forma", "file", "My Report.txt", "hello agent")
@@ -298,9 +437,8 @@ func TestAPIUploadWritesFileWithoutURLs(t *testing.T) {
 func TestAPIUploadAcceptsMultipleFiles(t *testing.T) {
 	uploadDir := t.TempDir()
 	cfg := config{
-		uploadDir:   uploadDir,
-		allowedRoot: true,
-		apiToken:    "agent-token",
+		uploadDir: uploadDir,
+		apiToken:  "agent-token",
 	}
 
 	req := newUploadRequestWithFiles(t, agentFilesAPIPath, []uploadTestFile{
@@ -339,22 +477,20 @@ func TestAPIUploadAcceptsMultipleFiles(t *testing.T) {
 	}
 }
 
-func TestAPIUploadEnforcesSubdirRules(t *testing.T) {
+func TestAPIUploadRejectsParentTraversal(t *testing.T) {
 	uploadDir := t.TempDir()
 	cfg := config{
-		uploadDir:      uploadDir,
-		allowedSubdirs: []string{"forma"},
-		allowedRoot:    false,
-		apiToken:       "agent-token",
+		uploadDir: uploadDir,
+		apiToken:  "agent-token",
 	}
 
-	req := newUploadRequest(t, agentFilesAPIPath+"?subdir=other", "file", "report.txt", "hello")
+	req := newUploadRequest(t, agentFilesAPIPath+"?subdir=../outside", "file", "report.txt", "hello")
 	req.Header.Set("Authorization", "Bearer agent-token")
 	recorder := httptest.NewRecorder()
 	handleAPIUpload(cfg).ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
 	}
 
 	entries, err := os.ReadDir(uploadDir)

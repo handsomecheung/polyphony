@@ -42,6 +42,10 @@ spec:
           image: cloudpublic/default/fs-upserver:latest
           imagePullPolicy: Always
           env:
+            - name: SHOW_URL
+              value: "false"
+            - name: UPSERVER_PAGEUP_ENABLED
+              value: "true"
             - name: UPSERVER_AGENTUP_ENABLED
               value: "true"
             - name: UPSERVER_AGENTUP_API_TOKEN

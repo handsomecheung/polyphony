@@ -9,16 +9,6 @@
   <body>
     <div class="container">
       <form id="uploadForm" action="/" method="post" enctype="multipart/form-data">
-        {{ if .AllowedSubdirs }}
-        <select id="subdirInput">
-          {{ if .AllowedRoot }}
-          <option value="">-- Root --</option>
-          {{ end }}
-          {{ range .AllowedSubdirs }}
-          <option value="{{ . }}">{{ . }}</option>
-          {{ end }}
-        </select>
-        {{ else }}
         <input
           type="text"
           id="subdirInput"
@@ -26,7 +16,6 @@
           placeholder="Subdir (e.g. images/2026)"
           autocomplete="off"
         />
-        {{ end }}
         <input type="file" id="fileInput" name="file" multiple />
         <button type="submit" class="btn">P</button>
       </form>

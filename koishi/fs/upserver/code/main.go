@@ -37,19 +37,13 @@ var pageTemplate = template.Must(template.ParseFS(templateFS, "templates/upload.
 var agentDocsTemplate = template.Must(template.ParseFS(templateFS, "templates/agent_docs.html"))
 
 type config struct {
-	publicAddr     string
-	uploadDir      string
-	showURL        bool
-	rootURL        string
-	allowedSubdirs []string
-	allowedRoot    bool
-	apiEnabled     bool
-	apiToken       string
-}
-
-type uploadPageData struct {
-	AllowedSubdirs []string
-	AllowedRoot    bool
+	publicAddr  string
+	uploadDir   string
+	showURL     bool
+	rootURL     string
+	pageEnabled bool
+	apiEnabled  bool
+	apiToken    string
 }
 
 type uploadResponse struct {
@@ -90,7 +84,7 @@ var agentAPIDocs = []agentAPIDoc{
 		ContentType: "multipart/form-data",
 		Parameters: []agentAPIParameter{
 			{Name: "file", Location: "form field", Required: "yes", Description: "File to upload. Repeat the field to upload multiple files in one request."},
-			{Name: "subdir", Location: "query", Required: "no", Description: "Upload subdirectory, validated against the server allowlist and root restrictions. Example: ?subdir=agents"},
+			{Name: "subdir", Location: "query", Required: "no", Description: "Optional upload subdirectory relative to the upload directory. Example: ?subdir=agents"},
 		},
 		Response: `{
   "status": "success",
@@ -131,11 +125,35 @@ func envOrDefault(name, fallback string) string {
 
 func loadConfig() (config, error) {
 	cfg := config{
-		publicAddr:  envOrDefault("UPSERVER_PUBLIC_ADDR", defaultPublicAddr),
-		uploadDir:   envOrDefault("UPSERVER_UPLOAD_DIR", defaultUploadDir),
-		showURL:     strings.ToLower(os.Getenv("SHOW_URL")) == "true",
-		rootURL:     os.Getenv("ROOT_URL"),
-		allowedRoot: strings.ToLower(os.Getenv("UPSERVER_ALLOWED_ROOT")) != "false",
+		publicAddr: envOrDefault("UPSERVER_PUBLIC_ADDR", defaultPublicAddr),
+		uploadDir:  envOrDefault("UPSERVER_UPLOAD_DIR", defaultUploadDir),
+		rootURL:    os.Getenv("ROOT_URL"),
+	}
+
+	showURLRaw, ok := os.LookupEnv("SHOW_URL")
+	if !ok || strings.TrimSpace(showURLRaw) == "" {
+		return config{}, errors.New("SHOW_URL must be set to true or false")
+	}
+	switch strings.ToLower(strings.TrimSpace(showURLRaw)) {
+	case "true":
+		cfg.showURL = true
+	case "false":
+		cfg.showURL = false
+	default:
+		return config{}, errors.New("SHOW_URL must be true or false")
+	}
+
+	pageEnabledRaw, ok := os.LookupEnv("UPSERVER_PAGEUP_ENABLED")
+	if !ok || strings.TrimSpace(pageEnabledRaw) == "" {
+		return config{}, errors.New("UPSERVER_PAGEUP_ENABLED must be set to true or false")
+	}
+	switch strings.ToLower(strings.TrimSpace(pageEnabledRaw)) {
+	case "true":
+		cfg.pageEnabled = true
+	case "false":
+		cfg.pageEnabled = false
+	default:
+		return config{}, errors.New("UPSERVER_PAGEUP_ENABLED must be true or false")
 	}
 
 	enabledRaw, ok := os.LookupEnv("UPSERVER_AGENTUP_ENABLED")
@@ -156,17 +174,6 @@ func loadConfig() (config, error) {
 		return config{}, errors.New("UPSERVER_AGENTUP_API_TOKEN must be set when UPSERVER_AGENTUP_ENABLED is true")
 	}
 	cfg.apiToken = strings.TrimSpace(apiToken)
-
-	rawAllowed := os.Getenv("UPSERVER_ALLOWED_SUBDIRS")
-	if strings.TrimSpace(rawAllowed) != "" {
-		for _, value := range strings.Split(rawAllowed, ",") {
-			trimmed := strings.TrimSpace(value)
-			if trimmed == "" {
-				continue
-			}
-			cfg.allowedSubdirs = append(cfg.allowedSubdirs, strings.Trim(trimmed, "/"))
-		}
-	}
 
 	return cfg, nil
 }
@@ -194,8 +201,10 @@ func newMux(cfg config, staticRoot fs.FS) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ok", handleOK)
 	mux.HandleFunc("GET /static/", serveStatic(staticRoot))
-	mux.HandleFunc("GET /{$}", handleUploadPage(cfg))
-	mux.HandleFunc("POST /{$}", handleUpload(cfg))
+	if cfg.pageEnabled {
+		mux.HandleFunc("GET /{$}", handleUploadPage)
+		mux.HandleFunc("POST /{$}", handleUpload(cfg))
+	}
 	if cfg.apiEnabled {
 		mux.HandleFunc("GET "+agentDocsPath, handleAgentDocs)
 		mux.HandleFunc("POST "+agentFilesAPIPath, handleAPIUpload(cfg))
@@ -225,9 +234,9 @@ func serveStatic(staticRoot fs.FS) http.HandlerFunc {
 	}
 }
 
-func renderUploadPage(w http.ResponseWriter, r *http.Request, data uploadPageData) {
+func renderUploadPage(w http.ResponseWriter) {
 	var body bytes.Buffer
-	if err := pageTemplate.Execute(&body, data); err != nil {
+	if err := pageTemplate.Execute(&body, nil); err != nil {
 		log.Printf("render upload page: %v", err)
 		http.Error(w, "unable to render upload page", http.StatusInternalServerError)
 		return
@@ -236,13 +245,8 @@ func renderUploadPage(w http.ResponseWriter, r *http.Request, data uploadPageDat
 	_, _ = w.Write(body.Bytes())
 }
 
-func handleUploadPage(cfg config) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		renderUploadPage(w, r, uploadPageData{
-			AllowedSubdirs: cfg.allowedSubdirs,
-			AllowedRoot:    cfg.allowedRoot,
-		})
-	}
+func handleUploadPage(w http.ResponseWriter, _ *http.Request) {
+	renderUploadPage(w)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -257,29 +261,12 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, errorResponse{Status: "failed", Message: message})
 }
 
-func validateSubdir(cfg config, subdir string) (int, string) {
+func validateSubdir(subdir string) (int, string) {
 	if subdir != "" {
 		for _, segment := range strings.Split(subdir, "/") {
 			if segment == ".." {
 				return http.StatusBadRequest, "Invalid subdir"
 			}
-		}
-	}
-
-	if subdir == "" && !cfg.allowedRoot {
-		return http.StatusForbidden, "Uploading to root is not allowed"
-	}
-
-	if len(cfg.allowedSubdirs) > 0 {
-		allowed := false
-		for _, candidate := range cfg.allowedSubdirs {
-			if candidate == subdir {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return http.StatusForbidden, "Subdir not allowed"
 		}
 	}
 
@@ -420,7 +407,7 @@ func uploadFiles(w http.ResponseWriter, r *http.Request, cfg config, prefixTimes
 
 		hasFilePart = true
 		if !validated {
-			if status, message := validateSubdir(cfg, subdir); status != 0 {
+			if status, message := validateSubdir(subdir); status != 0 {
 				_ = part.Close()
 				writeError(w, status, message)
 				return

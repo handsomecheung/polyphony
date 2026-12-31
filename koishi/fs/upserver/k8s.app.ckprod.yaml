@@ -2,31 +2,28 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: fs-upserver-cksns
-  namespace: default
+  name: upserver
+  namespace: ck-prod
   labels:
-    app: fs-upserver-cksns
+    app.kubernetes.io/name: upserver
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: fs-upserver-cksns
+      app.kubernetes.io/name: upserver
   template:
     metadata:
       labels:
-        app: fs-upserver-cksns
+        app.kubernetes.io/name: upserver
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: nur
       securityContext:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
       volumes:
-        - name: filescksns
-          hostPath:
-            path: /mnt/runtime-data-app/commondata/downserver/cksns
-            type: DirectoryOrCreate
+        - name: ckprod-common
+          persistentVolumeClaim:
+            claimName: ckprod-common
       initContainers:
         - name: fix-permissions
           image: busybox:latest
@@ -36,8 +33,10 @@ spec:
             runAsUser: 0
             runAsGroup: 0
           volumeMounts:
-            - name: filescksns
+            - name: ckprod-common
+              subPath: warehouse/upserver/ckprod
               mountPath: /files
+              mountPropagation: HostToContainer
       containers:
         - name: app
           image: cloudpublic/default/fs-upserver:latest
@@ -46,16 +45,18 @@ spec:
             - name: SHOW_URL
               value: "true"
             - name: ROOT_URL
-              value: "https://downserver.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}/cksns"
-            - name: UPSERVER_ALLOWED_ROOT
+              value: "https://downserver.{{ tacet://org/Default/DevOps/Base/infra-domains/c }}"
+            - name: UPSERVER_PAGEUP_ENABLED
               value: "false"
-            - name: UPSERVER_ALLOWED_SUBDIRS
-              value: "pawwriting,forma"
             - name: UPSERVER_AGENTUP_ENABLED
-              value: "false"
+              value: "true"
+            - name: UPSERVER_AGENTUP_API_TOKEN
+              value: "{{ tacet://org/Default/DevOps/Koishi/CK/Prod/upserver-ckprod.agent-upload-api/token }}"
           volumeMounts:
-            - name: filescksns
+            - name: ckprod-common
+              subPath: warehouse/upserver/ckprod
               mountPath: /files
+              mountPropagation: HostToContainer
           ports:
             - name: default
               containerPort: 8080
@@ -80,75 +81,76 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: fs-upserver-cksns
-  namespace: default
+  name: upserver
+  namespace: ck-prod
   labels:
-    app: fs-upserver-cksns
+    app.kubernetes.io/name: upserver
 spec:
   type: ClusterIP
+  selector:
+    app.kubernetes.io/name: upserver
   ports:
     - name: default
       port: 80
       protocol: TCP
       targetPort: default
-  selector:
-    app: fs-upserver-cksns
 
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: fs-upserver-cksns
-  namespace: default
+  name: upserver
+  namespace: ck-prod
   annotations:
     cert-manager.io/cluster-issuer: cluster-letsencrypt-dns-cloudflare
-    traefik.ingress.kubernetes.io/router.middlewares: middleware-antimitm@kubernetescrd,sso-domainx@kubernetescrd,default-fsupserversizelimit@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: middleware-antimitm@kubernetescrd,sso-domainc@kubernetescrd,default-fsupserversizelimit@kubernetescrd
     gethomepage.dev/enabled: "true"
     gethomepage.dev/group: CK Misc
     gethomepage.dev/name: Upload to SNS
-    gethomepage.dev/href: https://upserver-cksns.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}/
+    gethomepage.dev/href: https://upserver.{{ tacet://org/Default/DevOps/Base/infra-domains/c }}/
     gethomepage.dev/weight: "50"
 spec:
   ingressClassName: traefik
   rules:
-    - host: upserver-cksns.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}
+    - host: upserver.{{ tacet://org/Default/DevOps/Base/infra-domains/c }}
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: fs-upserver-cksns
+                name: upserver
                 port:
                   name: default
   tls:
     - hosts:
-        - upserver-cksns.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}
-      secretName: upserver-cksns-domainx
+        - upserver.{{ tacet://org/Default/DevOps/Base/infra-domains/c }}
+      secretName: upserver-domainc
 
 ---
+# Agent docs and upload API: /agent/ bypasses browser Basic Auth; API calls use the app Bearer token.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: fs-upserver-cksns-home4p
-  namespace: default
+  name: upserver-upload-api
+  namespace: ck-prod
   annotations:
     cert-manager.io/cluster-issuer: cluster-letsencrypt-dns-cloudflare
     traefik.ingress.kubernetes.io/router.middlewares: middleware-antimitm@kubernetescrd,default-fsupserversizelimit@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:
-    - host: upserver-cksns.home4p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}
+    - host: "upserver.{{ tacet://org/Default/DevOps/Base/infra-domains/c }}"
       http:
         paths:
-          - path: /
+          - path: /agent/
             pathType: Prefix
             backend:
               service:
-                name: fs-upserver-cksns
+                name: upserver
                 port:
                   name: default
   tls:
     - hosts:
-        - upserver-cksns.home4p.{{ tacet://org/Default/DevOps/Base/infra-domains/x }}
-      secretName: upserver-cksns-home4p-domainx
+        - "upserver.{{ tacet://org/Default/DevOps/Base/infra-domains/c }}"
+      secretName: upserver-domainc
