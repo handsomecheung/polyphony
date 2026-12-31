@@ -24,19 +24,6 @@ spec:
         - name: juicefs-files
           persistentVolumeClaim:
             claimName: juicefs-files
-      initContainers:
-        - name: fix-permissions
-          image: busybox:latest
-          imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "chown -R 1000:1000 /files"]
-          securityContext:
-            runAsUser: 0
-            runAsGroup: 0
-          volumeMounts:
-            - name: juicefs-files
-              subPath: warehouse/upserver/default
-              mountPath: /files
-              mountPropagation: HostToContainer
       containers:
         - name: app
           image: cloudpublic/default/fs-upserver:latest
