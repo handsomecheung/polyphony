@@ -26,6 +26,10 @@ const (
 	filenameTimeLayout = "20060102-150405"
 )
 
+// JST is fixed at UTC+9 (Japan does not observe daylight saving time), so it
+// works in the scratch container image without system tzdata.
+var tokyoLocation = time.FixedZone("JST", 9*60*60)
+
 //go:embed templates/*.html
 var templateFS embed.FS
 
@@ -79,7 +83,7 @@ var agentAPIDocs = []agentAPIDoc{
 	{
 		Method:      "POST",
 		Path:        agentFilesAPIPath,
-		Description: "Upload one or more files in a single multipart/form-data request. Saved filenames are prefixed with a UTC datetime (YYYYMMDD-HHMMSS_) and saved relative file paths are returned without URLs.",
+		Description: "Upload one or more files in a single multipart/form-data request. Saved filenames are prefixed with a Tokyo local (JST, UTC+9) datetime (YYYYMMDD-HHMMSS_) and saved relative file paths are returned without URLs.",
 		Auth:        "Authorization: Bearer <UPSERVER_AGENTUP_API_TOKEN>",
 		ContentType: "multipart/form-data",
 		Parameters: []agentAPIParameter{
@@ -366,6 +370,10 @@ func handleUpload(cfg config) http.HandlerFunc {
 	}
 }
 
+func formatUploadTimestamp(t time.Time) string {
+	return t.In(tokyoLocation).Format(filenameTimeLayout)
+}
+
 func timestampedFilename(timestamp, filename string) string {
 	return timestamp + "_" + filename
 }
@@ -379,7 +387,7 @@ func uploadFiles(w http.ResponseWriter, r *http.Request, cfg config, prefixTimes
 
 	timestamp := ""
 	if prefixTimestamp {
-		timestamp = time.Now().UTC().Format(filenameTimeLayout)
+		timestamp = formatUploadTimestamp(time.Now())
 	}
 
 	subdir := strings.Trim(r.URL.Query().Get("subdir"), "/")

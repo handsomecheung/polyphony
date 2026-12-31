@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 type uploadTestFile struct {
@@ -383,6 +384,13 @@ func TestAPIUploadRejectsUnauthorized(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("upload dir contains %d entries after rejected request", len(entries))
+	}
+}
+
+func TestFormatUploadTimestampUsesTokyoTime(t *testing.T) {
+	utcTime := time.Date(2026, time.December, 26, 10, 30, 0, 0, time.UTC)
+	if got := formatUploadTimestamp(utcTime); got != "20261226-193000" {
+		t.Fatalf("formatUploadTimestamp() = %q, want %q", got, "20261226-193000")
 	}
 }
 

@@ -90,7 +90,7 @@ streamed directly to disk.
 | `GET` | `/` | Upload page (`templates/upload.html`) |
 | `POST` | `/` | Upload one or more files via multipart field `file`, optional `?subdir=<path>` |
 | `GET` | `/agent/docs` | Agent API documentation (HTML) for all APIs under `/agent/api/` |
-| `POST` | `/agent/api/v1/files` | Agent API upload (one or more files); requires `Authorization: Bearer <UPSERVER_AGENTUP_API_TOKEN>` when enabled, otherwise same multipart contract as `/` plus UTC datetime filename prefix |
+| `POST` | `/agent/api/v1/files` | Agent API upload (one or more files); requires `Authorization: Bearer <UPSERVER_AGENTUP_API_TOKEN>` when enabled, otherwise same multipart contract as `/` plus Tokyo local (JST, UTC+9) datetime filename prefix |
 | `GET` | `/static/<path>` | Serves embedded static assets (`default.css`) |
 
 The server exits at startup if `SHOW_URL`, `UPSERVER_PAGEUP_ENABLED`, or
@@ -105,7 +105,7 @@ agents that run on the public internet. It accepts the same multipart payload
 (`file` field, repeatable to upload multiple files in one request, optional
 `?subdir=<path>`) and always returns JSON containing only `status` and `files`
 (no `urls` field, regardless of `SHOW_URL`). Saved agent API filenames are
-prefixed with the UTC datetime in `YYYYMMDD-HHMMSS_` format (for example
+prefixed with the Tokyo local (JST, UTC+9) datetime in `YYYYMMDD-HHMMSS_` format (for example
 `agents/20261226-193000_report.pdf`). Requests without a matching
 `Authorization: Bearer <token>` header receive `401` JSON and
 `WWW-Authenticate: Bearer`. The agent routes are only registered when
@@ -145,7 +145,7 @@ Validation rules:
 - Uploading to the root directory and any non-escaping subdirectory is allowed.
 - Filenames are sanitized to ASCII letters, digits, `.`, `_`, and `-`, with
   whitespace runs collapsed to `_`; empty sanitized names are skipped. Agent API
-  uploads additionally prefix the sanitized name with the UTC `YYYYMMDD-HHMMSS_`
+  uploads additionally prefix the sanitized name with the Tokyo local (JST, UTC+9) `YYYYMMDD-HHMMSS_`
   datetime.
 - Success response for `POST /`: `{"status":"success","files":[...]}` plus, when
   `SHOW_URL=true`, `"urls":["<ROOT_URL>/<relative-path>", ...]`. The agent API

@@ -51,7 +51,7 @@ The folder contains two Go applications and their Kubernetes definitions:
   `UPSERVER_UPLOAD_DIR`.
 - `POST /agent/api/v1/files` must stay Bearer-token authenticated with
   constant-time comparison, accept multiple `file` parts in one request,
-  prefix saved filenames with the UTC `YYYYMMDD-HHMMSS_` datetime, and omit the
+  prefix saved filenames with the Tokyo local (JST, UTC+9) `YYYYMMDD-HHMMSS_` datetime, and omit the
   `urls` field from responses even when `SHOW_URL=true`.
   `GET /agent/docs` serves HTML documentation for all APIs under `/agent/api/`.
   `UPSERVER_PAGEUP_ENABLED` (true/false) is required at startup with no default;
